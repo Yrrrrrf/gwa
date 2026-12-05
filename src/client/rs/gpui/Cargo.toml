@@ -1,0 +1,31 @@
+[workspace]
+members = ["sdk/core", "sdk/ui", "apps/minimal", "apps/showcase"]
+default-members = ["apps/minimal"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Fernando"]
+
+[workspace.dependencies]
+# GPUI is pre-1.0: every crate must come from the same Zed tag.
+gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0" }
+gwa-core = { path = "sdk/core" }
+gwa-ui = { path = "sdk/ui" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.dev]
+debug = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

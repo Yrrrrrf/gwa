@@ -1,0 +1,11 @@
+[package]
+name = "gwa-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Renderer-independent behavior, theme, and copy for GWA applications"
+publish = false
+
+[lints]
+workspace = true

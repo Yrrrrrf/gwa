@@ -1,0 +1,16 @@
+[package]
+name = "gwa-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Shared GPUI components, state, and assets for GWA applications"
+publish = false
+
+[dependencies]
+gpui.workspace = true
+gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
+gwa-core.workspace = true
+
+[lints]
+workspace = true
