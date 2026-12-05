@@ -1,0 +1,10 @@
+[application]
+android_main_activity = "android/MainActivity.kt"
+
+[bundle]
+identifier = "dev.yrrrrrf.gwa.dioxus.minimal"
+
+[android]
+min_sdk = 24
+target_sdk = 35
+compile_sdk = 35

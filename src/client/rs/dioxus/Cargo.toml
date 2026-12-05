@@ -1,0 +1,29 @@
+[workspace]
+members = ["sdk", "apps/minimal"]
+default-members = ["apps/minimal"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Fernando"]
+
+[workspace.dependencies]
+dioxus = { version = "=0.8.0-alpha.3", default-features = false, features = ["lib"] }
+gwa-sdk = { path = "sdk" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.dev]
+debug = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

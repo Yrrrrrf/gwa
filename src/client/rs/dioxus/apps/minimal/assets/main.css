@@ -1,0 +1,26 @@
+:root {
+  color-scheme: light;
+  font-family: "DejaVu Sans", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: #1a1a22;
+  background: #fff;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+.app { min-height: 100vh; padding: 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; text-align: center; }
+.intro { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.title { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; max-width: 100%; }
+.mark { flex: none; color: #6d4fd6; }
+h1 { min-width: 0; margin: 0; font-size: 32px; font-weight: 700; line-height: 1.2; }
+.description { max-width: 448px; margin: 0; font-size: 14px; color: #62626e; }
+.component { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #62626e; }
+.counter-panel { min-width: 240px; max-width: 100%; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 16px; background: #f6f6f9; border: 1px solid #e6e6ec; border-radius: 16px; }
+.counter-value { font-size: 48px; font-weight: 700; line-height: 1.2; }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+button { min-height: 36px; padding: 0 16px; border: 2px solid transparent; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 700; color: inherit; background: transparent; cursor: pointer; }
+button:hover { background: #e9e9f0; }
+.primary { color: #fff; background: #6d4fd6; border-color: #6d4fd6; }
+.primary:hover { background: #5b3fc0; }
+button:focus-visible { border-color: #1a1a22; }

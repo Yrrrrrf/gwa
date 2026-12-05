@@ -1,0 +1,6 @@
+/target/
+/dist/
+/.direnv/
+*.jks
+*.keystore
+local.properties

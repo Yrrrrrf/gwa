@@ -1,0 +1,40 @@
+app := "gwa-minimal"
+cli_version := "0.8.0-alpha.3"
+
+default:
+    @just --list
+
+# Install the CLI matching this template's Dioxus release.
+setup:
+    cargo install dioxus-cli --version '={{cli_version}}' --locked
+
+# Desktop development with native rendering and hot reload.
+run:
+    dx serve --package {{app}} --linux --renderer native --cargo-args=--locked
+
+# Android development; dx selects a connected device/emulator.
+run-android:
+    dx serve --package {{app}} --android --renderer native --cargo-args=--locked
+
+fmt:
+    cargo fmt --all
+
+check:
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+
+test:
+    cargo test --workspace --locked
+
+# Build the native Linux app and collect its assets.
+build:
+    dx build --package {{app}} --linux --renderer native --release --cargo-args=--locked
+
+# Build a signed debug ARM64 APK. Release signing is a separate concern.
+build-android:
+    dx bundle --package {{app}} --android --renderer native --target aarch64-linux-android --package-types apk --cargo-args=--locked --out-dir '{{justfile_directory()}}/dist/android'
+
+# Local Rust checks; the full cycle additionally requires the Android SDK.
+ci: check test
+
+cycle: ci build build-android
