@@ -264,12 +264,12 @@ impl App {
             .with_context(|| format!("Unknown native app {slug}. Run list to see enabled apps"))?;
         let metadata: Metadata = read_json(&directory.join("deno.json"))?;
         // Release layout, shared with config/app.config.ts `outputDir`:
-        // build/<app>/<version>/<app>.<kind>, one folder per version.
+        // build/<app>/<version>/{spa/,<app>.<kind>}, one folder per version.
         let output = root
             .join("build")
             .join(&slug)
             .join(metadata.version.to_string());
-        let dist = output.join(format!("{slug}.{}", Kind::Spa.extension()));
+        let dist = output.join(artifact_name(&slug, Kind::Spa));
         let project = root.join("native/projects").join(&slug);
         let host = project.join("src-tauri");
         let frontend = project.join("frontend");
@@ -293,10 +293,9 @@ impl App {
         &self.metadata.version
     }
 
-    /// Where `kind` is published: build/<app>/<version>/<app>.<extension>.
+    /// Where `kind` is published inside build/<app>/<version>/ (see `artifact_name`).
     pub fn artifact(&self, kind: Kind) -> PathBuf {
-        self.output
-            .join(format!("{}.{}", self.slug, kind.extension()))
+        self.output.join(artifact_name(&self.slug, kind))
     }
 
     pub fn has_task(&self, name: &str) -> bool {
@@ -515,5 +514,15 @@ fn merge(base: &mut Value, patch: Value) {
         }
     } else {
         *base = patch;
+    }
+}
+
+/// The name of `kind` inside build/<app>/<version>/: `spa/` for the web build (config/app.config.ts
+/// `outputDir`), `<app>.<extension>` for native outputs, and `<app>` for the raw Linux program.
+fn artifact_name(slug: &str, kind: Kind) -> String {
+    match (kind, kind.extension()) {
+        (Kind::Spa, _) => "spa".into(),
+        (_, "") => slug.into(),
+        (_, extension) => format!("{slug}.{extension}"),
     }
 }

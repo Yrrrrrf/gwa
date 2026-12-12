@@ -87,7 +87,7 @@ pub fn verify_tauri(project: &std::path::Path) -> Result<()> {
         .and_then(|v| semver::Version::parse(v).ok());
     ensure!(
         output.status.success() && installed.is_some_and(|v| required.matches(&v)),
-        "Tauri CLI >= {TAURI_VERSION} is required (enter nix develop .#android or .#desktop)"
+        "Tauri CLI >= {TAURI_VERSION} is required (enter nix develop .#<platform>: linux, android, windows, macos or ios)"
     );
     Ok(())
 }

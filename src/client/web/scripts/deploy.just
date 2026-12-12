@@ -5,7 +5,7 @@
 [positional-arguments]
 ci *flags: (test flags) (check flags)
 
-[doc('Build applications: build/<app>/<version>/<app>.spa (pass -v for detailed logs)')]
+[doc('Build applications: build/<app>/<version>/spa/ (pass -v for detailed logs)')]
 [group('deploy')]
 [positional-arguments]
 build *flags:
@@ -28,7 +28,7 @@ cycle: prepare (ci "-vp") build
 # Native runner (Rust): builds an app's web output and packages it with Tauri.
 NATIVE := "cargo run --quiet --locked --target-dir native/runner/target --manifest-path native/runner/Cargo.toml --"
 
-[doc('Release an app: build/<app>/<version>/<app>.{spa,exe|dmg|AppImage,apk,ipa}, whatever this machine can build (needs nix develop .#android or .#desktop)')]
+[doc('Release an app: build/<app>/<version>/{spa/,<app>.exe|dmg|deb|rpm|apk|ipa,<app>}, whatever this machine can build (inside nix develop .#<platform>)')]
 [group('deploy')]
 [positional-arguments]
 release app *flags:

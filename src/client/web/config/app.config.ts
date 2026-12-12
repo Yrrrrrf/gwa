@@ -14,14 +14,12 @@ export interface GwaApp {
 }
 
 /**
- * Where a build of `app` lands: web/build/<app>/<version>/<app>.<kind>, one folder per version.
- * `kind` is "spa" for the web build; native builds follow the same scheme.
+ * Where the web build of `app` lands: web/build/<app>/<version>/spa/, one folder per version.
+ * Native builds land next to it as <app>.<kind> (see native/runner, App::artifact).
  * Relative to the app's root (apps/<app>), as Vite and SvelteKit resolve it.
  */
-export const outputDir = (app: GwaApp, kind = "spa") => {
-	const name = app.name.split("/").pop();
-	return `../../build/${name}/${app.version}/${name}.${kind}`;
-};
+export const outputDir = (app: GwaApp) =>
+	`../../build/${app.name.split("/").pop()}/${app.version}/spa`;
 
 export interface GwaConfig {
 	app: GwaApp;

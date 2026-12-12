@@ -52,7 +52,7 @@ fn app_name_comes_from_deno_json_and_identity_is_validated() -> Result<()> {
     let app = App::open(dunce::canonicalize(path)?, "vision".into())?;
     assert!(app.directory.ends_with("apps/svelte"));
     assert!(app.output.ends_with("build/vision/1.0.0"));
-    assert!(app.dist.ends_with("build/vision/1.0.0/vision.spa"));
+    assert!(app.dist.ends_with("build/vision/1.0.0/spa"));
 
     write(
         path,
@@ -82,12 +82,11 @@ fn app_name_comes_from_deno_json_and_identity_is_validated() -> Result<()> {
 
 #[test]
 fn release_layout_matches_the_web_config() {
-    // build/<app>/<version>/<app>.<kind> is written by Vite (config/app.config.ts `outputDir`) and
-    // read and extended here (App::artifact). Change both together.
+    // build/<app>/<version>/spa/ is written by Vite (config/app.config.ts `outputDir`) and read
+    // here (artifact_name); native outputs land next to it. Change both together.
     let web = include_str!("../../../config/app.config.ts");
     assert!(
-        web.contains("const name = app.name.split(\"/\").pop();")
-            && web.contains("`../../build/${name}/${app.version}/${name}.${kind}`"),
+        web.contains("`../../build/${app.name.split(\"/\").pop()}/${app.version}/spa`"),
         "config/app.config.ts outputDir changed: update App::artifact and this test"
     );
 }
@@ -233,24 +232,37 @@ fn successful_frontend_snapshot_and_single_target_publication() -> Result<()> {
     files::prepare_frontend(&app, Some(|| write(&app.dist, "index.html", "new")))?;
     assert_eq!(fs::metadata(&snapshot)?.modified()?, timestamp);
 
-    let binary = app.project.join("candidate");
-    write(&app.project, "candidate", "executable")?;
-    let desktop = files::Kind::DESKTOP;
-    let published = files::publish(&app, &[(desktop, binary)])?;
+    // One desktop build publishes every desktop output of this OS (Linux: raw, deb, rpm).
+    let mut built = Vec::new();
+    for &kind in files::Kind::DESKTOP {
+        let name = format!("candidate-{}", kind.label());
+        write(&app.project, &name, kind.label())?;
+        built.push((kind, app.project.join(name)));
+    }
+    let published = files::publish(&app, &built)?;
+    let mut expected = vec![files::Kind::Spa];
+    expected.extend(files::Kind::DESKTOP);
+    expected.push(files::Kind::Android);
     assert_eq!(
         published.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
-        [files::Kind::Spa, desktop, files::Kind::Android]
+        expected
     );
-    // build/<app>/<version>/<app>.<kind>
-    assert!(app.dist.ends_with("build/minimal/0.3.2/minimal.spa"));
-    assert!(app.artifact(desktop).ends_with(format!(
-        "build/minimal/0.3.2/minimal.{}",
-        desktop.extension()
-    )));
+    // build/<app>/<version>/{spa/,<app>.<kind>}
+    assert!(app.dist.ends_with("build/minimal/0.3.2/spa"));
+    assert!(
+        app.artifact(files::Kind::Deb)
+            .ends_with("build/minimal/0.3.2/minimal.deb")
+    );
+    assert!(
+        app.artifact(files::Kind::Linux)
+            .ends_with("build/minimal/0.3.2/minimal")
+    );
     assert_eq!(fs::read_to_string(app.dist.join("index.html"))?, "new");
-    assert_eq!(fs::read_to_string(app.artifact(desktop))?, "executable");
+    for &kind in files::Kind::DESKTOP {
+        assert_eq!(fs::read_to_string(app.artifact(kind))?, kind.label());
+    }
     assert_eq!(fs::read_to_string(&apk)?, "android");
-    assert_eq!(fs::read_dir(&app.output)?.count(), 3);
+    assert_eq!(fs::read_dir(&app.output)?.count(), expected.len());
     assert_eq!(
         fs::read_to_string(older.join("minimal.apk"))?,
         "older version"
@@ -263,8 +275,24 @@ fn ipa_is_collected_from_xcode_export_directory() -> Result<()> {
     let (_root, app) = fixture()?;
     let relative = "gen/apple/build/arm64/GWA Minimal.ipa";
     write(&app.host, relative, "signed device export")?;
-    let (kind, path) = platform::built_artifact(&app, platform::Target::Ios, "release")?;
-    assert_eq!(kind, files::Kind::Ios);
-    assert_eq!(path, app.host.join(relative));
+    let built = platform::built_artifacts(&app, platform::Target::Ios, "release")?;
+    assert_eq!(built, [(files::Kind::Ios, app.host.join(relative))]);
+    Ok(())
+}
+
+#[test]
+fn newer_tauri_nests_the_gradle_build_task_under_the_package() -> Result<()> {
+    // Tauri 2.12+ writes buildSrc/src/main/java/<package>/kotlin/BuildTask.kt.
+    let root = TempDir::new()?;
+    let project = root.path();
+    write(project, "src-tauri/gen/android/gradlew", "")?;
+    let nested = "src-tauri/gen/android/buildSrc/src/main/java/dev/example/app/kotlin/BuildTask.kt";
+    write(project, nested, GRADLE_CALLBACK)?;
+    platform::migrate_callbacks(project, &[platform::Target::Android])?;
+    let task = fs::read_to_string(project.join(nested))?;
+    assert!(task.contains(r#"listOf("tauri", "android", "android-studio-script")"#));
+    // A second run (already migrated) is not mistaken for a missing task.
+    platform::migrate_callbacks(project, &[platform::Target::Android])?;
+    assert_eq!(fs::read_to_string(project.join(nested))?, task);
     Ok(())
 }

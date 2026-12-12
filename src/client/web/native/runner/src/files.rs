@@ -111,44 +111,50 @@ pub fn prepare_frontend(app: &App, build: Option<impl FnOnce() -> Result<()>>) -
     copy_tree(&app.dist, &app.frontend)
 }
 
-/// One release output per platform, published as build/<app>/<version>/<app>.<extension>.
-/// The extension alone tells the platform apart.
+/// One release output per platform, published as build/<app>/<version>/<app>.<extension>
+/// (the raw Linux program has no extension: build/<app>/<version>/<app>).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Spa,
     Windows,
     Macos,
     Linux,
+    Deb,
+    Rpm,
     Android,
     Ios,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Spa,
         Kind::Windows,
         Kind::Macos,
         Kind::Linux,
+        Kind::Deb,
+        Kind::Rpm,
         Kind::Android,
         Kind::Ios,
     ];
 
-    /// The desktop output this machine builds.
-    pub const DESKTOP: Kind = if cfg!(windows) {
-        Kind::Windows
+    /// The desktop outputs this machine builds, from one compile.
+    pub const DESKTOP: &'static [Kind] = if cfg!(windows) {
+        &[Kind::Windows]
     } else if cfg!(target_os = "macos") {
-        Kind::Macos
+        &[Kind::Macos]
     } else {
-        Kind::Linux
+        &[Kind::Linux, Kind::Deb, Kind::Rpm]
     };
 
-    /// (label, published extension, Tauri bundle that makes it: None = the bare executable)
+    /// (label, published extension, Tauri bundle that makes it: None = the raw program)
     const fn spec(self) -> (&'static str, &'static str, Option<&'static str>) {
         match self {
             Kind::Spa => ("SPA", "spa", None),
-            Kind::Windows => ("Windows", "exe", None),
+            Kind::Windows => ("Windows", "exe", Some("nsis")),
             Kind::Macos => ("macOS", "dmg", Some("dmg")),
-            Kind::Linux => ("Linux", "AppImage", Some("appimage")),
+            Kind::Linux => ("Linux", "", None),
+            Kind::Deb => ("Debian", "deb", Some("deb")),
+            Kind::Rpm => ("Fedora", "rpm", Some("rpm")),
             Kind::Android => ("Android", "apk", None),
             Kind::Ios => ("iOS", "ipa", None),
         }

@@ -4,20 +4,26 @@ The Rust runner (`native/runner`) builds any client SPA in `apps/*` and packages
 
 ## Quick Start
 
-### 1. Enter the Nix shell (from `src/client/web`)
+### 1. Enter a Nix shell (from `src/client/web`)
 
-- **Desktop + Android** (recommended):
-  ```sh
-  cd src/client/web
-  nix develop .#android
-  ```
-- **Desktop only** (faster shell load):
-  ```sh
-  cd src/client/web
-  nix develop .#desktop
-  ```
+One shell per platform (`native/nix.nix`), so each loads only what its target needs:
 
-_(An iOS IPA requires macOS with full Xcode and Apple signing configuration.)_
+| Shell                   | For                                                                                            | Available on |
+| ----------------------- | ---------------------------------------------------------------------------------------------- | ------------ |
+| `nix develop .#linux`   | Desktop app on Linux (GTK + WebKit); also runs the portable `build/<app>/<version>/<app>` here | Linux        |
+| `nix develop .#android` | `.apk` (Android SDK, NDK, Java 21)                                                             | Linux, macOS |
+| `nix develop .#windows` | `.exe` installer from Linux (`just release <app> --target windows`: MinGW + NSIS)              | Linux        |
+| `nix develop .#macos`   | `.dmg` (Apple tools come from Xcode)                                                           | macOS        |
+| `nix develop .#ios`     | `.ipa` (needs Xcode and Apple signing)                                                         | macOS        |
+
+To try the Linux packages (`.deb` / `.rpm`) on this machine:
+
+```sh
+nix run .#try-deb -- svelte   # installs build/svelte/<newest>/svelte.deb in a Debian 12 distrobox and opens it
+nix run .#try-rpm -- svelte   # same with Fedora and svelte.rpm
+```
+
+Both work from anywhere inside `src/client/web`.
 
 ### 2. Commands (run from `src/client/web`)
 
@@ -111,34 +117,40 @@ The runner initializes mobile projects before running `cargo tauri icon --fit co
 
 ## Outputs, Caching & Validation
 
-Every output of an app lands in `build/<app>/<version>/` (git-ignored) as `<app>.<kind>`, the version coming from the app's `deno.json`. Each version has its own folder, and the extension alone tells the platform:
+Every output of an app lands in `build/<app>/<version>/` (git-ignored): the web build as `spa/`, native outputs as `<app>.<kind>`, the version coming from the app's `deno.json`. Each version has its own folder, and the extension alone tells the platform:
 
 ```
 build/svelte/
 ├── 0.0.1/
-│   ├── svelte.spa/        web (static bundle)
-│   ├── svelte.exe         Windows
-│   ├── svelte.dmg         macOS
-│   ├── svelte.AppImage    Linux
-│   ├── svelte.apk         Android
-│   └── svelte.ipa         iOS
+│   ├── spa/          web (static bundle)
+│   ├── svelte.exe    Windows
+│   ├── svelte.dmg    macOS
+│   ├── svelte        Linux (raw program)
+│   ├── svelte.deb    Debian / Ubuntu / Mint
+│   ├── svelte.rpm    Fedora / RHEL / openSUSE
+│   ├── svelte.apk    Android
+│   └── svelte.ipa    iOS
 └── 0.0.2/ …
 ```
 
-| File             | Platform            | Made by                                                    |
-| ---------------- | ------------------- | ---------------------------------------------------------- |
-| `<app>.spa/`     | web (static bundle) | `just build` (Vite, `outputDir` in `config/app.config.ts`) |
-| `<app>.exe`      | Windows             | `cargo tauri build --no-bundle` on Windows                 |
-| `<app>.dmg`      | macOS               | Tauri `dmg` bundle on macOS                                |
-| `<app>.AppImage` | Linux               | Tauri `appimage` bundle on Linux                           |
-| `<app>.apk`      | Android             | `cargo tauri android build --apk`                          |
-| `<app>.ipa`      | iOS                 | `cargo tauri ios build` on macOS                           |
+| File        | Platform                                           | Made by                                                                              |
+| ----------- | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `spa/`      | web (static bundle)                                | `just build` (Vite, `outputDir` in `config/app.config.ts`)                           |
+| `<app>.exe` | Windows (installer, includes `WebView2Loader.dll`) | Tauri `nsis` bundle: `just release <app> --target windows` from Linux, or on Windows |
+| `<app>.dmg` | macOS                                              | Tauri `dmg` bundle on macOS                                                          |
+| `<app>`     | Linux (raw program)                                | `just release <app> --target desktop` on Linux                                       |
+| `<app>.deb` | Debian / Ubuntu / Mint                             | Tauri `deb` bundle (same desktop build)                                              |
+| `<app>.rpm` | Fedora / RHEL / openSUSE                           | Tauri `rpm` bundle (same desktop build)                                              |
+| `<app>.apk` | Android                                            | `just release <app> --target android`                                                |
+| `<app>.ipa` | iOS                                                | `cargo tauri ios build` on macOS                                                     |
 
-No machine builds all of them: macOS and iOS need a Mac, Windows needs Windows. Each machine adds its own files; `.github/workflows/release.yml` runs `just release` on all three and merges them into one `build/<app>/<version>/`.
+No machine builds all of them: macOS and iOS need a Mac. From Linux: everything else (`.exe` via `nix develop .#windows`, Linux packages via `--target desktop`). Each machine adds its own files to the same `build/<app>/<version>/`.
+
+### Linux: where the build runs matters
+
+A Linux desktop build made inside a Nix shell points at `/nix/store/…` for its loader and libraries, so its raw program, `.deb` and `.rpm` only run on machines with Nix. For packages other distros can use, run `just release <app> --target desktop` on a regular distro. Built on Debian 12 (glibc 2.36, the oldest base with Tauri 2's `webkit2gtk-4.1`), it runs on Debian 12+, Ubuntu 22.04+, Fedora and openSUSE. The `.deb` / `.rpm` install it with the system's WebKit as a dependency; the raw program needs those libraries already installed.
 
 Native files are published only after every selected target built, and other platforms' files of the same version stay. Building a new version creates a new folder and leaves the older ones untouched. Cargo build caches live outside the repo cleanup tree under `$XDG_CACHE_HOME/gwa-native` (or `GWA_NATIVE_CACHE_DIR`), while generated platform projects persist in `native/projects/<app>/src-tauri/gen`.
-
-> **NixOS:** the Linux `.AppImage` step needs `/bin/bash` (Tauri's AppImage tooling runs a `#!/bin/bash` script). Other distros and the CI runner have it; on NixOS enable `services.envfs.enable = true;`.
 
 **Validate the runner and host:**
 

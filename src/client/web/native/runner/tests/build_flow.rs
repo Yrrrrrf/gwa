@@ -56,8 +56,8 @@ impl Fixture {
 set -eu
 echo frontend >> "$GWA_TEST_TRACE"
 # like vite build with config/app.config.ts outputDir
-mkdir -p ../../build/minimal/0.0.1/minimal.spa
-printf '<p>from frontend</p>' > ../../build/minimal/0.0.1/minimal.spa/index.html
+mkdir -p ../../build/minimal/0.0.1/spa
+printf '<p>from frontend</p>' > ../../build/minimal/0.0.1/spa/index.html
 "#,
         )?;
         fixture.tool(
@@ -75,13 +75,18 @@ case "$*" in
     while [ "$1" != "--output" ]; do shift; done
     mkdir -p "$2"
     printf brand > "$2/icon.png"
-    printf brand > "$2/512x512.png";;
+    printf brand > "$2/512x512.png"
+    printf brand > "$2/icon.ico";;
+  "tauri build "*"--target x86_64-pc-windows-gnu"*)
+    # Windows cross-build: the NSIS installer
+    mkdir -p "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/bundle/nsis"
+    printf installer > "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/bundle/nsis/GWA Minimal_0.0.1_x64-setup.exe";;
   "tauri build "*)
     mkdir -p "$CARGO_TARGET_DIR/release"
     printf binary > "$CARGO_TARGET_DIR/release/gwa-minimal"
     chmod +x "$CARGO_TARGET_DIR/release/gwa-minimal"
     # macOS / Linux desktop bundles (requested via --config bundle.targets)
-    for b in dmg:dmg appimage:AppImage; do
+    for b in dmg:dmg deb:deb rpm:rpm; do
       mkdir -p "$CARGO_TARGET_DIR/release/bundle/${b%%:*}"
       printf binary > "$CARGO_TARGET_DIR/release/bundle/${b%%:*}/GWA Minimal_0.0.1_x.${b#*:}"
     done;;
@@ -100,8 +105,8 @@ esac
             r#"#!/bin/sh
 set -eu
 echo cycle >> "$GWA_TEST_TRACE"
-mkdir -p build/minimal/0.0.1/minimal.spa
-printf '<p>from cycle</p>' > build/minimal/0.0.1/minimal.spa/index.html
+mkdir -p build/minimal/0.0.1/spa
+printf '<p>from cycle</p>' > build/minimal/0.0.1/spa/index.html
 "#,
         )?;
         Ok(fixture)
@@ -115,12 +120,23 @@ printf '<p>from cycle</p>' > build/minimal/0.0.1/minimal.spa/index.html
     }
 
     fn run(&self, action: &str, fail_android: bool) -> Result<Output> {
+        self.run_target(action, "both", fail_android, false)
+    }
+
+    /// `mingw`: the MinGW linker setting `nix develop .#windows` provides.
+    fn run_target(
+        &self,
+        action: &str,
+        target: &str,
+        fail_android: bool,
+        mingw: bool,
+    ) -> Result<Output> {
         let original = env::var_os("PATH").unwrap_or_default();
         let path = env::join_paths(
             std::iter::once(self.tools.clone()).chain(env::split_paths(&original)),
         )?;
         Ok(Command::new(env!("CARGO_BIN_EXE_gwa-native-runner"))
-            .args([action, "minimal", "--target", "both"])
+            .args([action, "minimal", "--target", target])
             .current_dir(&self.root)
             .env("PATH", path)
             .env("GWA_NATIVE_CACHE_DIR", &self.cache)
@@ -129,15 +145,19 @@ printf '<p>from cycle</p>' > build/minimal/0.0.1/minimal.spa/index.html
                 "GWA_TEST_FAIL_ANDROID",
                 if fail_android { "1" } else { "0" },
             )
+            .env(
+                "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER",
+                if mingw { "x86_64-w64-mingw32-gcc" } else { "" },
+            )
             .output()?)
     }
 }
 
-/// The desktop file this machine publishes (Windows has no unix tests).
-const DESKTOP: &str = if cfg!(target_os = "macos") {
-    "minimal.dmg"
+/// The desktop files this machine publishes (Windows has no unix tests): raw, deb, rpm on Linux.
+const DESKTOP: &[&str] = if cfg!(target_os = "macos") {
+    &["minimal.dmg"]
 } else {
-    "minimal.AppImage"
+    &["minimal", "minimal.deb", "minimal.rpm"]
 };
 
 #[test]
@@ -161,11 +181,14 @@ fn one_frontend_and_icon_generation_feed_both_targets() -> Result<()> {
         .map(|entry| entry.map(|e| e.file_name().into_string().unwrap()))
         .collect::<Result<_, _>>()?;
     names.sort();
-    let mut expected = vec!["minimal.apk", "minimal.spa", DESKTOP];
+    let mut expected = vec!["minimal.apk", "spa"];
+    expected.extend(DESKTOP);
     expected.sort();
     assert_eq!(names, expected);
-    assert!(output.join("minimal.spa/index.html").is_file());
-    assert_eq!(fs::read_to_string(output.join(DESKTOP))?, "binary");
+    assert!(output.join("spa/index.html").is_file());
+    for file in DESKTOP {
+        assert_eq!(fs::read_to_string(output.join(file))?, "binary");
+    }
     assert_eq!(fs::read_to_string(output.join("minimal.apk"))?, "apk");
     Ok(())
 }
@@ -175,7 +198,9 @@ fn failed_second_target_keeps_old_release_and_child_status() -> Result<()> {
     let fixture = Fixture::new()?;
     let output = fixture.root.join("build/minimal/0.0.1");
     fs::create_dir_all(&output)?;
-    fs::write(output.join(DESKTOP), "previous desktop")?;
+    for file in DESKTOP {
+        fs::write(output.join(file), "previous desktop")?;
+    }
     fs::write(output.join("minimal.apk"), "previous apk")?;
     let result = fixture.run("build", true)?;
     assert_eq!(
@@ -185,10 +210,9 @@ fn failed_second_target_keeps_old_release_and_child_status() -> Result<()> {
         String::from_utf8_lossy(&result.stderr)
     );
     // Native files are published only once every target built.
-    assert_eq!(
-        fs::read_to_string(output.join(DESKTOP))?,
-        "previous desktop"
-    );
+    for file in DESKTOP {
+        assert_eq!(fs::read_to_string(output.join(file))?, "previous desktop");
+    }
     assert_eq!(
         fs::read_to_string(output.join("minimal.apk"))?,
         "previous apk"
@@ -209,12 +233,32 @@ fn cycle_uses_the_existing_web_pipeline_output() -> Result<()> {
     assert_eq!(trace.lines().filter(|line| *line == "cycle").count(), 1);
     assert!(!trace.lines().any(|line| line == "frontend"));
     assert_eq!(
-        fs::read_to_string(
-            fixture
-                .root
-                .join("build/minimal/0.0.1/minimal.spa/index.html")
-        )?,
+        fs::read_to_string(fixture.root.join("build/minimal/0.0.1/spa/index.html"))?,
         "<p>from cycle</p>"
     );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn windows_installer_is_cross_built_next_to_the_rest() -> Result<()> {
+    let fixture = Fixture::new()?;
+    // Outside `nix develop .#windows` the MinGW linker is missing: say where to get it.
+    let result = fixture.run_target("build", "windows", false, false)?;
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("nix develop .#windows"));
+
+    let result = fixture.run_target("build", "windows", false, true)?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let trace = fs::read_to_string(fixture.root.join("trace.log"))?;
+    assert!(trace.contains("--target x86_64-pc-windows-gnu"));
+    assert!(trace.contains(r#""targets":["nsis"]"#));
+    let output = fixture.root.join("build/minimal/0.0.1");
+    assert_eq!(fs::read_to_string(output.join("minimal.exe"))?, "installer");
+    assert!(output.join("spa/index.html").is_file());
     Ok(())
 }

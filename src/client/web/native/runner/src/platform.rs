@@ -19,6 +19,8 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Target {
     Desktop,
+    /// The Windows installer, cross-built from Linux (inside `nix develop .#windows`).
+    Windows,
     Android,
     Ios,
     Both,
@@ -59,13 +61,39 @@ impl Target {
             !matches!(self, Ios | All) || cfg!(target_os = "macos"),
             "iOS builds require macOS with Xcode. Use --target both for desktop and Android"
         );
+        ensure!(
+            self != Windows || cfg!(target_os = "linux"),
+            "--target windows cross-builds from Linux. On Windows use --target desktop"
+        );
         Ok(match self {
             Desktop => &[Desktop],
+            Windows => &[Windows],
             Android => &[Android],
             Ios => &[Ios],
             Both => &[Desktop, Android],
             All => &[Desktop, Android, Ios],
         })
+    }
+
+    /// For desktop-like targets: the outputs they publish, and the Rust target they build for
+    /// (None = this machine's own).
+    fn desktop(self) -> Option<(&'static [Kind], Option<&'static str>)> {
+        match self {
+            Target::Desktop => Some((Kind::DESKTOP, None)),
+            Target::Windows => Some((&[Kind::Windows], Some(WINDOWS_TRIPLE))),
+            _ => None,
+        }
+    }
+}
+
+/// Rust target for Windows builds from Linux, linked by MinGW (set up by `nix develop .#windows`).
+pub const WINDOWS_TRIPLE: &str = "x86_64-pc-windows-gnu";
+
+/// Where Cargo puts a desktop-like target's build: <cache>/[<triple>/]<profile>.
+fn compiled(app: &App, target: Target, profile: &str) -> PathBuf {
+    match target.desktop() {
+        Some((_, Some(triple))) => app.cache.join(triple).join(profile),
+        _ => app.cache.join(profile),
     }
 }
 
@@ -111,6 +139,14 @@ fn xcode_projects(apple: &Path) -> Result<Vec<PathBuf>> {
 pub fn initialize(app: &App, target: Target, arch: Arch, dev: bool) -> Result<()> {
     match target {
         Target::Desktop => (),
+        Target::Windows => {
+            ensure!(
+                env::var_os("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER")
+                    .is_some_and(|v| !v.is_empty()),
+                "Windows builds need the MinGW toolchain: enter nix develop .#windows"
+            );
+            rust_targets(app, &[WINDOWS_TRIPLE])?;
+        }
         Target::Android => {
             let targets = if dev {
                 vec![
@@ -147,7 +183,8 @@ pub fn prepare_icons(app: &App, targets: &[Target]) -> Result<()> {
     let mobile = targets
         .iter()
         .any(|target| matches!(target, Target::Android | Target::Ios));
-    let windows_desktop = cfg!(windows) && targets.contains(&Target::Desktop);
+    let windows_desktop =
+        (cfg!(windows) && targets.contains(&Target::Desktop)) || targets.contains(&Target::Windows);
     let full = mobile || windows_desktop;
     // Tauri discovers initialized mobile resources relative to the output directory's parent.
     let parent = if mobile { &app.host } else { &app.project };
@@ -193,19 +230,30 @@ pub fn build(
     release: bool,
     debug: bool,
     export: ExportMethod,
-) -> Result<Artifact> {
-    // Desktop: the bare executable on Windows; a .dmg / .AppImage bundle on macOS / Linux.
-    let bundle = (target == Target::Desktop)
-        .then_some(Kind::DESKTOP.bundle())
-        .flatten();
-    let config = match bundle {
-        Some(format) => json!({"build": {"beforeBuildCommand": null}, "bundle": {"active": true, "targets": [format]}}),
-        None => json!({"build": {"beforeBuildCommand": null}}),
+) -> Result<Vec<Artifact>> {
+    // Desktop-like targets: one compile, then the Tauri bundles they publish (Linux: deb + rpm,
+    // macOS: dmg, Windows: the NSIS installer, which carries WebView2Loader.dll).
+    let desktop = target.desktop();
+    let bundles: Vec<&str> = desktop.map_or_else(Vec::new, |(kinds, _)| {
+        kinds.iter().filter_map(|kind| kind.bundle()).collect()
+    });
+    let config = if bundles.is_empty() {
+        json!({"build": {"beforeBuildCommand": null}})
+    } else {
+        json!({"build": {"beforeBuildCommand": null}, "bundle": {"active": true, "targets": bundles}})
     }
     .to_string();
     let mut args = match target {
-        Target::Desktop if bundle.is_some() => vec!["build"],
-        Target::Desktop => vec!["build", "--no-bundle"],
+        Target::Desktop | Target::Windows => {
+            let mut args = vec!["build"];
+            if bundles.is_empty() {
+                args.push("--no-bundle");
+            }
+            if let Some((_, Some(triple))) = desktop {
+                args.extend(["--target", triple]);
+            }
+            args
+        }
         Target::Android => vec!["android", "build", "--apk", "--target", arch.names().0],
         Target::Ios => {
             let export = match export {
@@ -224,26 +272,23 @@ pub fn build(
         }
         Target::Both | Target::All => unreachable!("expand target selection first"),
     };
-    let debug = if target == Target::Desktop {
-        debug
-    } else {
-        !release
-    };
+    let debug = if desktop.is_some() { debug } else { !release };
     if debug {
         args.push("--debug");
     }
     args.extend(["--config", &config]);
     let profile = if debug { "debug" } else { "release" };
-    if let Some(format) = bundle {
-        // Start from an empty bundle folder, so exactly one fresh .dmg / .AppImage is found.
-        let folder = app.cache.join(profile).join("bundle").join(format);
+    for format in &bundles {
+        // Start from empty bundle folders, so exactly one fresh package per format is found.
+        let folder = compiled(app, target, profile).join("bundle").join(format);
         if folder.try_exists()? {
             fs::remove_dir_all(folder)?;
         }
     }
     let previous_ipa = if target == Target::Ios {
-        built_artifact(app, target, profile)
+        built_artifacts(app, target, profile)
             .ok()
+            .and_then(|mut found| found.pop())
             .map(|(_, path)| {
                 let modified = fs::metadata(&path)?.modified()?;
                 Ok::<_, std::io::Error>((path, modified))
@@ -253,9 +298,9 @@ pub fn build(
         None
     };
     tauri(app, &args)?;
-    let artifact = built_artifact(app, target, profile)?;
+    let artifacts = built_artifacts(app, target, profile)?;
     if let Some((path, modified)) = previous_ipa
-        && path == artifact.1
+        && artifacts.iter().any(|(_, built)| *built == path)
     {
         ensure!(
             fs::metadata(&path)?.modified()? != modified,
@@ -263,29 +308,35 @@ pub fn build(
             path.display()
         );
     }
-    Ok(artifact)
+    Ok(artifacts)
 }
 
-pub fn built_artifact(app: &App, target: Target, profile: &str) -> Result<Artifact> {
+/// What a finished `target` build left behind, one entry per published output.
+pub fn built_artifacts(app: &App, target: Target, profile: &str) -> Result<Vec<Artifact>> {
     Ok(match target {
-        Target::Desktop => {
-            let kind = Kind::DESKTOP;
-            let path = match kind.bundle() {
-                Some(format) => files::one_artifact(
-                    &app.cache.join(profile).join("bundle").join(format),
-                    kind.extension(),
-                )?,
-                None => app.cache.join(profile).join(app.executable_name()),
-            };
-            ensure!(
-                path.is_file(),
-                "Expected {} build {}",
-                kind.label(),
-                path.display()
-            );
-            (kind, path)
+        Target::Desktop | Target::Windows => {
+            let (kinds, _) = target.desktop().expect("desktop-like target");
+            let dir = compiled(app, target, profile);
+            let mut found = Vec::new();
+            for &kind in kinds {
+                let path = match kind.bundle() {
+                    Some(format) => {
+                        files::one_artifact(&dir.join("bundle").join(format), kind.extension())?
+                    }
+                    // The raw program Tauri compiles before bundling.
+                    None => dir.join(app.executable_name()),
+                };
+                ensure!(
+                    path.is_file(),
+                    "Expected {} build {}",
+                    kind.label(),
+                    path.display()
+                );
+                found.push((kind, path));
+            }
+            found
         }
-        Target::Android => (
+        Target::Android => vec![(
             Kind::Android,
             files::one_artifact(
                 &app.host
@@ -293,11 +344,11 @@ pub fn built_artifact(app: &App, target: Target, profile: &str) -> Result<Artifa
                     .join(profile),
                 "apk",
             )?,
-        ),
-        Target::Ios => (
+        )],
+        Target::Ios => vec![(
             Kind::Ios,
             files::one_artifact(&app.host.join("gen/apple/build/arm64"), "ipa")?,
-        ),
+        )],
         Target::Both | Target::All => unreachable!("expand target selection first"),
     })
 }
@@ -307,7 +358,9 @@ pub fn dev(app: &App, target: Target) -> Result<()> {
         Target::Desktop => &["dev"],
         Target::Android => &["android", "dev"],
         Target::Ios => &["ios", "dev"],
-        Target::Both | Target::All => unreachable!("expand target selection first"),
+        Target::Windows | Target::Both | Target::All => {
+            unreachable!("launch accepts desktop, android or ios")
+        }
     };
     tauri(app, args)
 }
@@ -346,7 +399,11 @@ pub fn migrate_callbacks(project: &Path, targets: &[Target]) -> Result<()> {
 
     let generated = project.join("src-tauri/gen");
     let android = generated.join("android");
-    let task = android.join("buildSrc/src/main/kotlin/BuildTask.kt");
+    // Older Tauri wrote buildSrc/src/main/kotlin/BuildTask.kt; newer Tauri nests it under the
+    // app's package (buildSrc/src/main/java/<package>/kotlin/BuildTask.kt).
+    let sources = android.join("buildSrc/src");
+    let task = find_file(&sources, "BuildTask.kt")?
+        .unwrap_or_else(|| sources.join("main/kotlin/BuildTask.kt"));
     let mut updates = Vec::new();
     let mut legacy_pending = false;
     if task.is_file() {
@@ -441,4 +498,24 @@ pub fn migrate_callbacks(project: &Path, targets: &[Target]) -> Result<()> {
         fs::remove_file(path)?;
     }
     Ok(())
+}
+
+/// The first file called `name` under `dir`, searched depth-first in name order.
+fn find_file(dir: &Path, name: &str) -> Result<Option<PathBuf>> {
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let mut entries = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            if let Some(found) = find_file(&path, name)? {
+                return Ok(Some(found));
+            }
+        } else if entry.file_name() == name {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
 }

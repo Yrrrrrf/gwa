@@ -134,7 +134,7 @@ fn format(root: &std::path::Path) -> Result<()> {
 
 fn arch_for(target: Target, arch: Option<Arch>) -> Result<Arch> {
     ensure!(
-        target != Target::Desktop || arch.is_none(),
+        !matches!(target, Target::Desktop | Target::Windows) || arch.is_none(),
         "--arch applies to Android"
     );
     ensure!(
@@ -146,7 +146,7 @@ fn arch_for(target: Target, arch: Option<Arch>) -> Result<Arch> {
 
 fn launch(app: App, args: Launch, dev: bool) -> Result<()> {
     ensure!(
-        !matches!(args.target, Target::Both | Target::All),
+        !matches!(args.target, Target::Windows | Target::Both | Target::All),
         "Select desktop, android, or ios for init/dev"
     );
     let arch = arch_for(args.target, args.arch)?;
@@ -207,7 +207,7 @@ fn build(app: App, args: Build, cycle: bool) -> Result<()> {
     platform::prepare_icons(&app, targets)?;
     let mut outputs = Vec::new();
     for &target in targets {
-        outputs.push(platform::build(
+        outputs.extend(platform::build(
             &app,
             target,
             arch,
