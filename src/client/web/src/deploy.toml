@@ -16,7 +16,7 @@ dev = "http://127.0.0.1:8080"
 
 # Deployed apps: apps/<name> → build/<name>/<version>/spa/ → https://<host>.<domain>.
 # Each one is allowed by the server's CORS in production. An app not listed stays local only.
-# `deno task new-app` adds its line.
+# `gwa new-app` adds its line.
 [apps]
 svelte = "gwa" # → https://gwa.yrrrrrf.dev
 react = "gwa-react"

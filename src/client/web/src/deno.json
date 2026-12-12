@@ -5,9 +5,6 @@
 	"nodeModulesDir": "auto",
 	"minimumDependencyAge": "0",
 	"workspace": ["./sdk/**", "./apps/**"],
-	"tasks": {
-		"new-app": "deno run --config deno.json --allow-read --allow-write --allow-run ../scripts/new-app.ts"
-	},
 	"imports": {
 		"@sdk": "./sdk/mod.ts",
 		"@sdk/*": "./sdk/*",

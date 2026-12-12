@@ -19,5 +19,5 @@ prepare *flags: (prune flags)
     # tools other tools look up in node_modules: svelte-check-native → tsrs (SVN_ENGINE=tsrs);
     # vue-tsc → typescript@6 (it loads typescript/lib/tsc, which TS 7 no longer ships)
     ^deno install --config {{ DENO_CONFIG }} --entrypoint npm:tsrs npm:typescript@6 npm:vue-tsc
-    # every SvelteKit app (src/apps/*/src/routes), including those made by `deno task new-app`
+    # every SvelteKit app (src/apps/*/src/routes), including those made by `gwa new-app`
     glob src/apps/*/src/routes | each {|routes| cd ($routes | path dirname | path dirname); ^{{ EXEC }}@sveltejs/kit/svelte-kit sync } | ignore
