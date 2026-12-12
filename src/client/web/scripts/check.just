@@ -1,24 +1,24 @@
 # check.just — fix · writes & type/quality gates
 
-[doc('Format workspace')]
+[doc('Format workspace (oxfmt)')]
 [group('check')]
 fmt:
-    ^biome format --config-path=config/biome.json --write .
+    ^{{ EXEC }}oxfmt -c config/oxfmtrc.json --write .
 
-[doc('Lint workspace')]
+[doc('Lint workspace (oxlint)')]
 [group('check')]
 lint:
-    -^biome lint --config-path=config/biome.json .
+    -^{{ EXEC }}oxlint -c config/oxlintrc.json .
 
 [doc('Audit all code namespaces')]
 [group('check')]
 audit:
-    ^deno run -A npm:fallow -c config/fallowrc.json
+    ^{{ EXEC }}fallow -c config/fallowrc.json
 
 [doc('Check code health')]
 [group('check')]
 health:
-    ^deno run -A npm:fallow health --score -c config/fallowrc.json
+    ^{{ EXEC }}fallow health --score -c config/fallowrc.json
 
 # ── Dynamic Matrix Quality Gates ────────────────────────────────────────
 
@@ -29,35 +29,37 @@ TYPES_RULES := '''
     "pattern": "sdk/**/*.svelte.ts",
     "engine": "svelte-check-native",
     "cwd": "{root}",
-    "command": ["deno", "run", "-A", "npm:svelte-check-native", "--tsconfig", "sdk/tsconfig.json", "--config", "{package}/vite.config.ts"]
+    "env": { "SVN_ENGINE": "tsrs" },
+    "command": ["{exec}svelte-check-native", "--tsconfig", "sdk/tsconfig.json", "--config", "{package}/vite.config.ts"]
   },
   {
     "packages": "sdk/*",
     "pattern": "sdk/**/src/mod.ts",
-    "engine": "deno",
-    "cwd": "{package}",
-    "command": ["deno", "check", "{file}"]
+    "engine": "tsrs",
+    "cwd": "{root}",
+    "command": ["{exec}tsrs", "-p", "sdk/tsconfig.json", "--noEmit"]
   },
   {
     "packages": "apps/*",
     "pattern": "apps/**/src/routes",
     "engine": "svelte-check-native",
     "cwd": "{root}",
-    "command": ["deno", "run", "-A", "npm:svelte-check-native", "--workspace", "{package}", "--tsconfig", "tsconfig.json", "--config", "vite.config.mts"]
+    "env": { "SVN_ENGINE": "tsrs" },
+    "command": ["{exec}svelte-check-native", "--workspace", "{package}", "--tsconfig", "tsconfig.json", "--config", "vite.config.mts"]
   },
   {
     "packages": "apps/*",
     "pattern": "apps/**/src/App.vue",
     "engine": "vue-tsc",
     "cwd": "{root}",
-    "command": ["deno", "run", "-A", "npm:vue-tsc", "-p", "{package}/tsconfig.json", "--noEmit"]
+    "command": ["{exec}vue-tsc", "-p", "{package}/tsconfig.json", "--noEmit"]
   },
   {
     "packages": "apps/*",
     "pattern": "apps/**/src/App.tsx",
-    "engine": "tsc",
+    "engine": "tsrs",
     "cwd": "{root}",
-    "command": ["deno", "run", "-A", "npm:typescript@6/tsc", "-p", "{package}/tsconfig.json", "--noEmit"]
+    "command": ["{exec}tsrs", "-p", "{package}/tsconfig.json", "--noEmit"]
   }
 ]
 '''
@@ -66,10 +68,7 @@ TYPES_RULES := '''
 [group('check')]
 [positional-arguments]
 types *flags:
-    # needed by scn
-    ^deno install --entrypoint npm:svelte-check-native npm:@typescript/native-preview npm:typescript@6 npm:vue-tsc@3.3.11
-    ^deno run -A scripts/compat.ts
-    ^{{ CLI }} matrix --title "TYPES" --rules '{{ TYPES_RULES }}' {{ flags }}
+    ^{{ CLI }} matrix --title "TYPES" --rules '{{ replace(TYPES_RULES, '"{exec}', EXEC_JSON) }}' {{ flags }}
 
 [doc('Run all check quality gates (pass -v for detailed logs, -b for timing, -p for parallel)')]
 [group('check')]

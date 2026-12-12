@@ -17,3 +17,6 @@ export declare const Counter: Bridge<
 export declare const Icon: Bridge<IconProps>;
 export declare const SdkBadge: Bridge<SdkBadgeProps>;
 export declare const Showcase: Bridge<ShowcaseProps>;
+
+// Plain function: arkano only transforms .svelte files, so it passes through as-is.
+export { setFavicon } from "../src/favicon.ts";

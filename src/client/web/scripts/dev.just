@@ -4,19 +4,19 @@
 [group('dev')]
 [positional-arguments]
 run *flags:
-    ^{{ CLI }} exec {{ flags }} --title DEV --select one --cwd 'apps/*' -- deno run -A npm:vite dev
+    ^{{ CLI }} exec {{ flags }} --title DEV --select one --cwd 'apps/*' -- {{ EXEC }}vite dev
 
-[doc('Prune all node_modules, .svelte-kit, .vite, deno.lock, build/, dist/, paraglide')]
+[doc('Prune all node_modules, .svelte-kit, .vite, .fallow, deno.lock, build/, dist/, paraglide')]
 [group('dev')]
 [positional-arguments]
 prune *flags:
-    ^{{ CLI }} rm --glob '**/node_modules' '**/.svelte-kit' '**/.vite' '**/build' '**/dist' '**/paraglide' 'deno.lock' {{ flags }}
+    ^{{ CLI }} rm --glob '**/node_modules' '**/.svelte-kit' '**/.vite' '**/.fallow' '**/build' '**/dist' '**/paraglide' 'deno.lock' {{ flags }}
 
 [doc('Purge caches & lockfiles, reinstall deps, resync generated code')]
 [group('dev')]
 [positional-arguments]
 prepare *flags: (prune flags)
-    ^deno install --entrypoint npm:typescript@6
-    ^deno run -A scripts/compat.ts
-    cd apps/vision; ^deno run -A npm:@sveltejs/kit/svelte-kit sync
-    cd apps/svelte; ^deno run -A npm:@sveltejs/kit/svelte-kit sync
+    # tools other tools look up in node_modules: svelte-check-native → tsrs (SVN_ENGINE=tsrs);
+    # vue-tsc → typescript@6 (it loads typescript/lib/tsc, which TS 7 no longer ships)
+    ^deno install --entrypoint npm:tsrs npm:typescript@6 npm:vue-tsc
+    cd apps/svelte; ^{{ EXEC }}@sveltejs/kit/svelte-kit sync

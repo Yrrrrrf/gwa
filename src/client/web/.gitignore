@@ -1,8 +1,9 @@
 # all that start with a dot except .gitignore
 .*
 !.gitignore
-# just remain the .env.example to show the template
-!**/.env.example
+# keep the committed per-mode env files (public values only; *.local stays ignored)
+!config/.env.development
+!config/.env.production
 
 # lock files (from various package managers)
 *.lock
@@ -12,6 +13,8 @@ node_modules
 translations
 
 # generated
+# release outputs: build/<app>/<version>.<kind> (see config/app.config.ts outputDir)
+/build/
 temp
 build
 dist

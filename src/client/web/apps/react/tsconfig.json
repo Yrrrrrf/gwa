@@ -9,7 +9,7 @@
 			"#lib/*": ["./src/lib/*"],
 			"@sdk/ui": ["../../sdk/ui/types/react.d.ts"]
 		},
-		"types": ["vite/client"]
+		"types": ["vite-plus/client"]
 	},
 	"include": ["src/**/*", "vite.config.mts"]
 }

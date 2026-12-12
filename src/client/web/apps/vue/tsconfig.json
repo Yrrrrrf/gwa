@@ -8,7 +8,7 @@
 			"#lib/*": ["./src/lib/*"],
 			"@sdk/ui": ["../../sdk/ui/types/vue.d.ts"]
 		},
-		"types": ["vite/client"]
+		"types": ["vite-plus/client"]
 	},
 	"include": [
 		"src/**/*.ts",

@@ -318,10 +318,10 @@ impl App {
                 native.join("icons").join(format!("{}.png", self.slug)),
                 native.join("icons").join(format!("{}.svg", self.slug)),
                 self.directory
-                    .join(format!("src/lib/assets/img/{}.svg", self.slug)),
+                    .join(format!("src/lib/assets/{}.svg", self.slug)),
                 self.directory
-                    .join(format!("src/lib/assets/img/{folder_name}.svg")),
-                self.directory.join("src/lib/assets/img/svelte.svg"),
+                    .join(format!("src/lib/assets/{folder_name}.svg")),
+                self.directory.join("src/lib/assets/svelte.svg"),
                 native.join("host/icons/icon.png"),
             ]
             .into_iter()

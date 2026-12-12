@@ -17,50 +17,55 @@ The Rust runner (`native/runner`) builds any client SPA in `apps/*` and packages
   nix develop .#desktop
   ```
 
-*(An iOS IPA requires macOS with full Xcode and Apple signing configuration.)*
+_(An iOS IPA requires macOS with full Xcode and Apple signing configuration.)_
 
 ### 2. Commands (run from `src/client`)
 
-**List discovered apps (`minimal`, `react`, `svelte`, `vue`):**
+**List discovered apps (`react`, `svelte`, `vue`):**
+
 ```sh
 cargo run --manifest-path native/runner/Cargo.toml -- list
 ```
 
 **Inspect resolved configuration (dry run):**
+
 ```sh
-cargo run --manifest-path native/runner/Cargo.toml -- build minimal --dry-run
+cargo run --manifest-path native/runner/Cargo.toml -- build svelte --dry-run
 ```
 
 **Build:**
+
 ```sh
 # Build Desktop binary + Android APK (default on Linux/Windows; macOS adds iOS)
-cargo run --manifest-path native/runner/Cargo.toml -- build minimal
+cargo run --manifest-path native/runner/Cargo.toml -- build svelte
 
 # Build Desktop only
-cargo run --manifest-path native/runner/Cargo.toml -- build minimal --target desktop
+cargo run --manifest-path native/runner/Cargo.toml -- build svelte --target desktop
 
 # Build Android APK only (optional --arch aarch64|armv7|i686|x86_64, --release)
-cargo run --manifest-path native/runner/Cargo.toml -- build minimal --target android
+cargo run --manifest-path native/runner/Cargo.toml -- build svelte --target android
 
 # Build iOS IPA on macOS
-cargo run --manifest-path native/runner/Cargo.toml -- build minimal --target ios --release --export-method app-store-connect
+cargo run --manifest-path native/runner/Cargo.toml -- build svelte --target ios --release --export-method app-store-connect
 
 # Run full web cycle (just cycle) and then native build
-cargo run --manifest-path native/runner/Cargo.toml -- cycle minimal
+cargo run --manifest-path native/runner/Cargo.toml -- cycle svelte
 ```
 
 **Inspect published artifacts (`apps/<app>/build/`):**
+
 ```sh
-cargo run --manifest-path native/runner/Cargo.toml -- paths minimal
+cargo run --manifest-path native/runner/Cargo.toml -- paths svelte
 ```
 
 **Live development:**
+
 ```sh
 # Desktop window with hot reload
-cargo run --manifest-path native/runner/Cargo.toml -- dev minimal --target desktop
+cargo run --manifest-path native/runner/Cargo.toml -- dev svelte --target desktop
 
 # Android device/emulator (defaults to --target android)
-cargo run --manifest-path native/runner/Cargo.toml -- dev minimal
+cargo run --manifest-path native/runner/Cargo.toml -- dev svelte
 ```
 
 ## Zero-Config App Discovery & Icons
@@ -76,14 +81,14 @@ If an app ever needs custom native settings, add an optional `"native"` object i
 
 ```json
 {
-  "native": {
-    "slug": "custom-name",
-    "identifier": "dev.yrrrrrf.gwa.custom",
-    "productName": "GWA Custom",
-    "frontendDist": "build",
-    "icon": "icons/custom.png",
-    "port": 1420
-  }
+	"native": {
+		"slug": "custom-name",
+		"identifier": "dev.yrrrrrf.gwa.custom",
+		"productName": "GWA Custom",
+		"frontendDist": "build",
+		"icon": "icons/custom.png",
+		"port": 1420
+	}
 }
 ```
 
@@ -93,7 +98,7 @@ Without an explicit `native.icon` (relative to `src/client/native`), the runner 
 
 1. `apps/<app>/icon.png` or `apps/<app>/icon.svg`
 2. `native/icons/<slug>.png` or `native/icons/<slug>.svg`
-3. `apps/<app>/src/lib/assets/img/<slug>.svg` (or `<folder>.svg` / `svelte.svg`)
+3. `apps/<app>/src/lib/assets/<slug>.svg` (or `<folder>.svg` / `svelte.svg`)
 4. `native/host/icons/icon.png`
 
 The runner initializes mobile projects before running `cargo tauri icon --fit contain`, populating Android launcher mipmaps, the iOS `AppIcon` catalog, the Windows executable `.ico`, and the desktop `.png`.
@@ -101,6 +106,7 @@ The runner initializes mobile projects before running `cargo tauri icon --fit co
 ## Outputs, Caching & Validation
 
 Each successful build publishes to `apps/<app>/build/`:
+
 - `spa/` — static web bundle
 - `gwa-<app>` (or `.exe`) — standalone desktop executable
 - `gwa-<app>-<version>.apk` — Android package
@@ -109,6 +115,7 @@ Each successful build publishes to `apps/<app>/build/`:
 Single-target builds preserve previously published artifacts for other targets, and failed builds roll back cleanly to the previous published output. Cargo build caches live outside the repo cleanup tree under `$XDG_CACHE_HOME/gwa-native` (or `GWA_NATIVE_CACHE_DIR`), while generated platform projects persist in `native/projects/<app>/src-tauri/gen`.
 
 **Validate the runner and host:**
+
 ```sh
 cargo run --manifest-path native/runner/Cargo.toml -- fmt
 cargo clippy --manifest-path native/runner/Cargo.toml --all-targets -- -D warnings

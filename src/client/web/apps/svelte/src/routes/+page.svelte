@@ -1,17 +1,18 @@
 <script lang="ts">
-import { Counter, Icon } from "#lib";
-import faviconUrl from "#lib/assets/img/svelte.svg";
+import { Counter, Icon, setFavicon } from "#lib";
 import pkg from "../../deno.json" with { type: "json" };
+
+const logo = "/svelte.svg"; // src/lib/assets/svelte.svg
+setFavicon(logo);
 </script>
 
 <svelte:head>
   <title>{pkg.name}</title>
-  <link rel="icon" href={faviconUrl} />
 </svelte:head>
 
 <div class="min-h-screen bg-base-100 flex flex-col items-center justify-center p-8 text-center gap-6">
   <div class="flex items-center gap-3">
-    <img src={faviconUrl} alt="Svelte logo" class="w-16 h-16" />
+    <img src={logo} alt="Svelte logo" class="w-16 h-16" />
     <h1 class="text-3xl font-bold">{pkg.name}</h1>
   </div>
   <p class="text-sm opacity-70 max-w-md">{pkg.description}</p>

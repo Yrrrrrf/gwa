@@ -1,4 +1,3 @@
-// @sdk/api entrypoint
-// Network clients (GraphQL, Connect-TS) & rune-lab API plugin integration
-
-export {};
+// @sdk/api entrypoint — canonical endpoint resolver & transport client
+export * from "./client.ts";
+export * from "./endpoints.ts";

@@ -5,17 +5,17 @@
 [positional-arguments]
 ci *flags: (test flags) (check flags)
 
-[doc('Build applications: deno.json -> build/ (pass -v for detailed logs)')]
+[doc('Build applications: build/<app>/<version>.spa (pass -v for detailed logs)')]
 [group('deploy')]
 [positional-arguments]
 build *flags:
-    ^{{ CLI }} exec {{ flags }} --title BUILD --select all --cwd 'apps/*' -- deno run -A npm:vite build
+    ^{{ CLI }} exec {{ flags }} --title BUILD --select all --cwd 'apps/*' -- {{ EXEC }}vite build
 
 [doc('Preview production build (builds first, then launches preview server)')]
 [group('deploy')]
 [positional-arguments]
 preview *flags: (build flags)
-    ^{{ CLI }} exec {{ flags }} --title PREVIEW --select one --cwd 'apps/*' -- deno run -A npm:vite preview
+    ^{{ CLI }} exec {{ flags }} --title PREVIEW --select one --cwd 'apps/*' -- {{ EXEC }}vite preview
 
 [confirm("Ship release to production?")]
 [doc('Publish build release')]

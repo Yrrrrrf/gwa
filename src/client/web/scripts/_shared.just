@@ -5,6 +5,10 @@ PROJECT := "gwa-client"
 VERSION := "0.1.0"
 CLIENT_DIR := parent_directory(source_directory())
 CLI := "deno run -A jsr:@yrrrrrf/dv@0.0.5"
+# Runs an npm package binary: `{{ EXEC }}vite dev`. Swap this one line to change the runner (e.g. "bunx ").
+EXEC := "deno run -A npm:"
+# EXEC for the matrix rules' JSON command lists: "{exec}vitest" becomes "deno", "run", "-A", "npm:vitest".
+EXEC_JSON := '"' + replace(EXEC, ' ', '", "')
 JUSTFILE := CLIENT_DIR / "justfile"
 
 [default]
@@ -26,4 +30,4 @@ _clean-tree:
 [doc('Compile an inlang project into a paraglide runtime')]
 [group('build')]
 _paraglide project outdir:
-    ^deno run -A npm:@inlang/paraglide-js compile --project "{{ project }}" --outdir "{{ outdir }}" --emit-ts-declarations
+    ^{{ EXEC }}@inlang/paraglide-js compile --project "{{ project }}" --outdir "{{ outdir }}" --emit-ts-declarations

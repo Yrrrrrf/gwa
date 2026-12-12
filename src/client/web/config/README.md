@@ -17,6 +17,7 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
 ## 📄 File Matrix: What, How, Why & Constraints
 
 ### 1. `app.config.ts`
+
 - **What**: Reusable Vite configuration factory (`defineGWA`) for SvelteKit applications (e.g., `apps/vision`).
 - **How**:
   - Anchors `@sdk` and `@sdk/*` using `new URL("../sdk", import.meta.url).pathname` (stable Web API, immune to `process.cwd()` drift).
@@ -26,11 +27,12 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
     `Error: No Svelte configuration found in vite config. Is @sveltejs/vite-plugin-svelte configured?`
   - Vite natively accepts asynchronous plugin promises (`sveltekit()`) directly in the `plugins: [...]` array.
 - **Evolution**:
-  - *Phase 1*: Used Node polyfill shims (`RuntimeEnv`, `createLibAliases`, `getAppRoot`) from `_shared.ts`.
-  - *Phase 2 (broken)*: Replaced with raw relative path `"/src/lib/$1"` and async factory wrapper.
-  - *Phase 3 (current)*: Zero-shim, synchronous, portable `import.meta.url` resolution.
+  - _Phase 1_: Used Node polyfill shims (`RuntimeEnv`, `createLibAliases`, `getAppRoot`) from `_shared.ts`.
+  - _Phase 2 (broken)_: Replaced with raw relative path `"/src/lib/$1"` and async factory wrapper.
+  - _Phase 3 (current)_: Zero-shim, synchronous, portable `import.meta.url` resolution.
 
 ### 2. `sdk.config.ts`
+
 - **What**: Vite configuration factory (`defineSveltePkg`) for SDK component and state packages (`@sdk/ui`, `@sdk/state`).
 - **How**: Injects `@tailwindcss/vite` and `@sveltejs/vite-plugin-svelte` with `compilerOptions: { runes: true }` and `configFile: false`.
 - **Why**:
@@ -39,6 +41,7 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
 - **Evolution**: Renamed from `defineGwaPkg` to `defineSveltePkg` to align with modern Svelte 5 package conventions.
 
 ### 3. `tsconfig.json`
+
 - **What**: Base TypeScript configuration inherited by all applications and SDK packages.
 - **How**:
   - Declares single-wildcard paths:
@@ -55,11 +58,12 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
   - **TS Invariant**: TypeScript syntax prohibits multiple asterisks (e.g. `"@sdk/*/*"`), warning: `Pattern can have at most one '*' character`.
   - **Path Anchor Rule**: Paths in `tsconfig.json` resolve relative to the directory containing the config (`config/`). Therefore, `../sdk/mod.ts` correctly navigates from `config/` to `sdk/`.
 - **Evolution**:
-  - *Phase 1*: Hardcoded per-SDK paths (`@sdk/core`, `@sdk/api`, `@sdk/state`, `@sdk/ui`).
-  - *Phase 2 (broken)*: Invalid double-asterisk wildcard `"@sdk/*/*"`.
-  - *Phase 3 (current)*: Declarative `@sdk` and dual-target single-wildcard `@sdk/*`.
+  - _Phase 1_: Hardcoded per-SDK paths (`@sdk/core`, `@sdk/api`, `@sdk/state`, `@sdk/ui`).
+  - _Phase 2 (broken)_: Invalid double-asterisk wildcard `"@sdk/*/*"`.
+  - _Phase 3 (current)_: Declarative `@sdk` and dual-target single-wildcard `@sdk/*`.
 
 ### 4. `vitest.config.ts`
+
 - **What**: Root Vitest test runner configuration for poly-runner test suite.
 - **How**: `projects: ["./sdk/*/vite.config.ts", "./apps/*/vite.config.*"]`.
 - **Why**:
@@ -67,10 +71,17 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
     `Startup Error: The projects glob matched a file "sdk/mod.ts", but it should also either start with "vitest.config"/"vite.config"`
   - Explicitly targeting config files (`*/vite.config.*`) guarantees Vitest only initializes packages configured for Vitest, leaving pure Deno packages (`sdk/core`, `sdk/api`) to `deno test`.
 - **Evolution**:
-  - *Phase 1*: Dynamic filesystem crawling with `discoverDirs()` in `_shared.ts`.
-  - *Phase 2 (broken)*: Blind glob `projects: ["./sdk/*", "./apps/*"]`.
-  - *Phase 3 (current)*: Config-targeted glob pattern.
+  - _Phase 1_: Dynamic filesystem crawling with `discoverDirs()` in `_shared.ts`.
+  - _Phase 2 (broken)_: Blind glob `projects: ["./sdk/*", "./apps/*"]`.
+  - _Phase 3 (current)_: Config-targeted glob pattern.
 
-### 5. `biome.json` & `fallowrc.json`
-- **biome.json**: Pinned formatting and linting rules (2 spaces, double quotes, no semi). Runs in <20ms via `just fmt` and `just lint`.
+### 5. `oxfmtrc.json`, `oxlintrc.json` & `fallowrc.json`
+
+- **oxfmtrc.json**: Formatting rules for [oxfmt](https://oxc.rs) (tabs, double quotes, semicolons, trailing commas). Runs via `just fmt`.
+- **oxlintrc.json**: Lint rules for [oxlint](https://oxc.rs) (`correctness` category as errors). Runs via `just lint`.
 - **fallowrc.json**: Unused dependency and dead-code detection configuration.
+
+### 6. `.env.development` & `.env.production`
+
+- **What**: The only source of the client's endpoint URLs (`VITE_GWA_*`). `vite dev` loads `.env.development`, `vite build` loads `.env.production`; `app.config.ts` sets `envDir` to this folder for every app.
+- **Rules**: Public values only (every `VITE_*` value ends up in the browser bundle). Both files must define the same keys; `sdk/api` tests check this and the prod rules (HTTPS/WSS, no loopback) against the real files. Personal overrides go in `.env.*.local` (git-ignored).
