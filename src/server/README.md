@@ -148,8 +148,8 @@ and `/operations/{service}/{operation}`, JSON-RPC uses `/rpc`, WebSocket uses `/
 the existing first-frame authentication, and gRPC uses the canonical generic
 `gwa.system.Capabilities/Invoke` envelope. Public `/health` and `/ready` remain
 payload-free probes; artifacts require authentication. Browsers reach all of these
-under `/api/*` on the apps' own origin: the client gateway (`client/web/src/config/gateway.ts`,
-dev and production, from `client/web/src/deploy.toml`) removes the `/api` prefix, so no
+under `/api/*` on the apps' own origin: Vite's proxy in dev and `client/web/src/config/serve.ts`
+in production (both from `client/web/src/deploy.toml`) remove the `/api` prefix, so no
 server route may start with `/api`.
 
 `notify.send`, `report.generate`, `system.enqueue` and `system.job` retain their

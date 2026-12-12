@@ -5,7 +5,14 @@ import {
 	type PluginOption,
 	type UserConfig,
 } from "vite-plus";
-import { appBase, gwaInfo, loadDeploy } from "./deploy.ts";
+import {
+	API_PREFIX,
+	appBase,
+	type Deploy,
+	findApp,
+	gwaInfo,
+	loadDeploy,
+} from "./deploy.ts";
 
 const SDK_ROOT = new URL("../sdk", import.meta.url).pathname;
 // Each app's assets (served as-is at its base): apps/<app>/src/lib/assets/.
@@ -27,19 +34,13 @@ export const appName = (app: GwaApp) => app.name.split("/").pop() ?? app.name;
 export const outputDir = (app: GwaApp) =>
 	`../../../build/${appName(app)}/${app.version}/spa`;
 
-/** The path the app is served at, from deploy.toml: "/" for the home app, "/<name>/" for the rest. */
-export function basePath(app: GwaApp): string {
-	const deploy = loadDeploy();
-	if (!deploy.apps.includes(appName(app)))
-		throw new Error(
-			`apps/${appName(app)} is not in deploy.toml apps: add "${appName(app)}" there to serve it`,
-		);
-	return appBase(deploy, appName(app));
-}
+/** The path the app is served at: "/<name>/", once deploy.toml lists it. */
+export const basePath = (app: GwaApp): string =>
+	appBase(findApp(loadDeploy(), appName(app)).name);
 
-/** SvelteKit's paths.base: basePath without the trailing slash ("" for the home app). */
+/** SvelteKit's paths.base: basePath without the trailing slash. */
 export const kitBase = (app: GwaApp) =>
-	basePath(app).replace(/\/$/, "") as "" | `/${string}`;
+	basePath(app).replace(/\/$/, "") as `/${string}`;
 
 /** <base>version.json: {name, version}. Served in dev, emitted in builds; the app buttons read it. */
 function versionFile(app: GwaApp): Plugin {
@@ -50,8 +51,10 @@ function versionFile(app: GwaApp): Plugin {
 		configureServer(server) {
 			server.middlewares.use((request, response, next) => {
 				const url = (request as { url?: string }).url?.split("?")[0];
-				if (url !== path && url !== "/version.json") return next();
+				if (url !== path) return next();
 				response.setHeader("Content-Type", "application/json");
+				// In dev the other apps ask from their own ports (other origins): it is public anyway.
+				response.setHeader("Access-Control-Allow-Origin", "*");
 				response.setHeader("Cache-Control", "no-cache");
 				response.end(body);
 			});
@@ -60,6 +63,24 @@ function versionFile(app: GwaApp): Plugin {
 			if (this.environment?.config.consumer === "server") return; // SvelteKit's SSR pass
 			this.emitFile({ type: "asset", fileName: "version.json", source: body });
 		},
+	};
+}
+
+/**
+ * __GWA__: what the app knows about every app (names, ports, paths, logos) and where the API is;
+ * read with @sdk/core gwa(). A plugin, as only the command says dev (own ports) or build (one origin).
+ * A JSON string constant, per app: see @sdk/core gwa.ts for why not import.meta.env.
+ */
+function gwaConstant(deploy: Deploy, self: string): Plugin {
+	return {
+		name: "gwa:info",
+		config: (_, { command }) => ({
+			define: {
+				__GWA__: JSON.stringify(
+					JSON.stringify(gwaInfo(deploy, self, command === "serve")),
+				),
+			},
+		}),
 	};
 }
 
@@ -72,20 +93,13 @@ export interface GwaConfig {
 	overrides?: UserConfig;
 }
 
-/** Dependencies in their own cached chunks, so an app change does not refetch them. */
+/**
+ * Dependencies in one cached chunk of their own, so an app change does not refetch them.
+ * One chunk, no maxSize: splitting it broke the module execution order in the browser
+ * ("undefined is not a function" at load); check a build in a browser before changing this.
+ */
 const VENDOR_CHUNKS = {
-	minSize: 20_000,
-	groups: [
-		{
-			name: "vendor",
-			test: /[\\/]node_modules[\\/]/,
-			entriesAware: true,
-			entriesAwareMergeThreshold: 20_000,
-			minSize: 20_000,
-			maxSize: 250_000,
-			priority: 10,
-		},
-	],
+	groups: [{ name: "vendor", test: /[\\/]node_modules[\\/]/, priority: 10 }],
 };
 
 export function defineGWA(options: GwaConfig) {
@@ -97,15 +111,23 @@ export function defineGWA(options: GwaConfig) {
 		overrides = {},
 	} = options;
 	const deploy = loadDeploy();
-	const base = basePath(app);
+	const self = findApp(deploy, appName(app));
 
 	return defineConfig({
-		// The app lives at its path on the one origin (dev gateway and production alike).
-		base,
-		// What the app knows about every app (names, paths, logos) and where the API is: @sdk/core gwa().
-		// A JSON string constant, per app (see @sdk/core gwa.ts for why not import.meta.env); gwa() parses it.
-		define: {
-			__GWA__: JSON.stringify(JSON.stringify(gwaInfo(deploy, appName(app)))),
+		// /<name>/ in dev and production alike: only the origin in front changes.
+		base: appBase(self.name),
+		// Its own port from deploy.toml; strict, since the other apps link to exactly this port.
+		server: {
+			port: self.port,
+			strictPort: true,
+			// The API on this app's own origin, as in production: no CORS, the SDK just calls /api.
+			proxy: {
+				[API_PREFIX]: {
+					target: deploy.api,
+					ws: true,
+					rewrite: (path: string) => path.slice(API_PREFIX.length) || "/",
+				},
+			},
 		},
 		publicDir: ASSETS_DIR,
 		// Outside the app root, so Vite only clears it when told to.
@@ -127,6 +149,7 @@ export function defineGWA(options: GwaConfig) {
 		},
 		plugins: [
 			tailwindcss() as PluginOption,
+			gwaConstant(deploy, self.name),
 			versionFile(app),
 			...plugins,
 			...extraPlugins,

@@ -1,8 +1,10 @@
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import { assertEquals, assertThrows } from "@std/assert";
 import {
 	API_PREFIX,
 	appBase,
 	checkApps,
+	findApp,
+	gwaInfo,
 	loadDeploy,
 	parseDeploy,
 	publicOrigin,
@@ -11,33 +13,32 @@ import {
 
 const VALID = `domain = "example.com"
 host = "shop"
-home = "web"
-apps = ["web", "admin"]
-[gateway]
-port = 5173
 api = "http://127.0.0.1:8080/"
+[apps]
+web = 5173
+admin = 5174
 `;
 
 Deno.test("deploy.toml - the real file is valid and every app exists with its logo", () => {
 	const deploy = loadDeploy(); // parses, validates, then checks apps/<name>/deno.json and logo
-	assert(deploy.apps.includes(deploy.home));
 	assertEquals(new URL(publicOrigin(deploy)).protocol, "https:");
 });
 
-Deno.test("deploy.toml - a valid file", () => {
+Deno.test("deploy.toml - a valid file: apps in order, with their ports", () => {
 	const deploy = parseDeploy(VALID);
 	assertEquals(deploy, {
 		domain: "example.com",
 		host: "shop",
-		home: "web",
-		apps: ["web", "admin"],
-		gateway: { port: 5173, api: "http://127.0.0.1:8080" }, // trailing slash dropped
+		api: "http://127.0.0.1:8080", // trailing slash dropped
+		apps: [
+			{ name: "web", port: 5173 },
+			{ name: "admin", port: 5174 },
+		],
 	});
 	assertEquals(publicOrigin(deploy), "https://shop.example.com");
-	assertEquals(
-		[appBase(deploy, "web"), appBase(deploy, "admin")],
-		["/", "/admin/"],
-	);
+	assertEquals(appBase("admin"), "/admin/");
+	assertEquals(findApp(deploy, "admin").port, 5174);
+	assertThrows(() => findApp(deploy, "blog"), Error, "add `blog = <dev port>`");
 });
 
 Deno.test("deploy.toml - every mistake fails loudly, naming the key", () => {
@@ -45,32 +46,40 @@ Deno.test("deploy.toml - every mistake fails loudly, naming the key", () => {
 		[VALID.replace('"example.com"', '"localhost"'), "domain"],
 		[VALID.replace('host = "shop"', 'host = "Shop Front"'), "host"],
 		[
-			VALID.replace('home = "web"', 'home = "blog"'),
-			"home must be one of apps",
-		],
-		[VALID.replace('["web", "admin"]', "[]"), "at least one app"],
-		[VALID.replace('["web", "admin"]', '["web", "web"]'), "unique"],
-		[
-			VALID.replace('["web", "admin"]', '["web", "api"]'),
-			"reserved for the server",
-		],
-		[VALID.replace('["web", "admin"]', '["web", "Admin"]'), "lowercase name"],
-		[VALID.replace("port = 5173", "port = 70000"), "gateway.port"],
-		[VALID.replace("port = 5173", 'port = "5173"'), "gateway.port"],
-		[
 			VALID.replace('"http://127.0.0.1:8080/"', '"127.0.0.1:8080"'),
-			"gateway.api",
+			"api must be",
 		],
 		[
 			VALID.replace('"http://127.0.0.1:8080/"', '"http://127.0.0.1:8080/?x=1"'),
-			"gateway.api",
+			"api must be",
 		],
-		[`${VALID}[api]\nhost = "x"\n`, "unknown key api"], // the old layout
+		[VALID.replace(/\[apps\][\s\S]*/, ""), "[apps] must list"],
+		[VALID.replace(/web = 5173\nadmin = 5174/, ""), "[apps] must list"],
+		[VALID.replace("admin = 5174", "Admin = 5174"), "lowercase name"],
+		[VALID.replace("admin = 5174", "api = 5174"), "reserved for the server"],
 		[
-			VALID.replace("[gateway]", "[gateway]\nhots = 1"),
-			"unknown key gateway.hots",
+			VALID.replace("admin = 5174", "admin = 70000"),
+			"apps.admin must be its dev port",
 		],
-		[VALID.replace(/\[gateway\][\s\S]*/, ""), "[gateway] is required"],
+		[
+			VALID.replace("admin = 5174", 'admin = "5174"'),
+			"apps.admin must be its dev port",
+		],
+		[
+			VALID.replace("admin = 5174", "admin = 5173"),
+			"port 5173 is already used by web",
+		],
+		[
+			VALID.replace("admin = 5174", "admin = 8080"),
+			"port 8080 is already used by api",
+		],
+		[
+			VALID.replace(/\[apps\][\s\S]*/, 'apps = ["web", "admin"]\n'),
+			"[apps] must list",
+		], // a list: no ports
+		[`${VALID}home = "web"\n`, "apps.home must be its dev port"], // below [apps]: an app entry
+		[`home = "web"\n${VALID}`, "unknown key home"], // the old layout
+		[`gateway = 1\n${VALID}`, "unknown key gateway"],
 	] as const) {
 		assertThrows(() => parseDeploy(broken), Error, message);
 	}
@@ -108,18 +117,33 @@ Deno.test("deploy.toml - apps must exist in apps/, named as listed, with their l
 	}
 });
 
-Deno.test("route - /api is the server's, /<app>/ is that app's, the rest is home", () => {
+Deno.test("gwaInfo - what each app is told: dev ports, paths, logos, /api", () => {
+	const deploy = parseDeploy(VALID);
+	assertEquals(gwaInfo(deploy, "admin", true), {
+		self: "admin",
+		dev: true,
+		api: API_PREFIX,
+		apps: [
+			{ name: "web", port: 5173, base: "/web/", logo: "/web/web.svg" },
+			{ name: "admin", port: 5174, base: "/admin/", logo: "/admin/admin.svg" },
+		],
+	});
+	assertEquals(gwaInfo(deploy, "admin", false).dev, false);
+});
+
+Deno.test("route - /api is the server's, /<app>/ that app's, / the first app, the rest nobody's", () => {
 	const deploy = parseDeploy(VALID);
 	for (const [path, expected] of [
-		["/", { kind: "app", name: "web" }],
-		["/admin", { kind: "app", name: "admin" }],
+		["/", { kind: "redirect", to: "/web/" }],
+		["/admin", { kind: "redirect", to: "/admin/" }],
+		["/admin/", { kind: "app", name: "admin" }],
 		["/admin/users/7", { kind: "app", name: "admin" }],
-		["/web/x", { kind: "app", name: "web" }], // home lives at /, so /web/ is a home route
-		["/administrator", { kind: "app", name: "web" }], // whole segments only
+		["/administrator/", { kind: "none" }], // whole segments only
+		["/blog/", { kind: "none" }],
 		[API_PREFIX, { kind: "api", path: "/" }],
 		[`${API_PREFIX}/health`, { kind: "api", path: "/health" }],
 		[`${API_PREFIX}/operations/a/b`, { kind: "api", path: "/operations/a/b" }],
-		[`${API_PREFIX}ary`, { kind: "app", name: "web" }],
+		[`${API_PREFIX}ary`, { kind: "none" }],
 	] as const) {
 		assertEquals(route(deploy, path), expected, path);
 	}

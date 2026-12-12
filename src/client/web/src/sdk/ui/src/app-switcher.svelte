@@ -1,14 +1,15 @@
 <script lang="ts">
 import { createClient } from "@sdk/api";
-import { type AppVersion, gwa, otherApps, probeApp } from "@sdk/core";
+import { type AppVersion, appUrl, gwa, otherApps, probeApp } from "@sdk/core";
 import type { AppSwitcherProps as Props } from "./props.ts";
 
 // One button per other app (deploy.toml order) and one for the API, each with a live dot.
-// Everything is on this page's origin, so the checks are plain paths: no URLs, no CORS.
+// An app is live when its version.json answers: in dev on its own port, in production on this origin.
 let { every = 5000 }: Props = $props();
 
 type Status = { readonly live: boolean; readonly detail: string };
-const apps = otherApps(gwa());
+const info = gwa();
+const apps = otherApps(info).map((app) => ({ ...app, url: appUrl(app, info) }));
 const api = createClient();
 let appStatus = $state<Record<string, Status>>({});
 let apiStatus = $state<Status>({ live: false, detail: "…" });
@@ -31,7 +32,7 @@ async function checkApi(): Promise<Status> {
 }
 
 async function check() {
-	const found = await Promise.all(apps.map((app) => probeApp(app)));
+	const found = await Promise.all(apps.map((app) => probeApp(app.url, app.name)));
 	appStatus = Object.fromEntries(apps.map((app, i) => [app.name, fromVersion(found[i])]));
 	apiStatus = await checkApi();
 }
@@ -46,9 +47,9 @@ $effect(() => {
 <nav class="flex flex-wrap items-center justify-center gap-2" aria-label="GWA apps">
   {#each apps as app (app.name)}
     {@const status = appStatus[app.name]}
-    <a href={app.base} class="btn btn-sm btn-outline gap-2" title="{app.name}: {status?.detail ?? 'checking'}">
+    <a href={app.url} class="btn btn-sm btn-outline gap-2" title="{app.name}: {status?.detail ?? 'checking'}">
       {#if status?.live}
-        <img src={app.logo} alt="" class="w-5 h-5" />
+        <img src="{app.url}{app.name}.svg" alt="" class="w-5 h-5" />
       {:else}
         <span class="w-5 h-5 grid place-items-center rounded bg-base-300 text-xs uppercase">{app.name[0]}</span>
       {/if}

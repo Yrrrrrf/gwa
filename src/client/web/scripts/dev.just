@@ -1,10 +1,19 @@
 # dev.just — run, live preview, and prepare workspace
 
-[doc('Run every app behind one origin: http://127.0.0.1:<gateway.port>/ (deploy.toml). Name apps to start only those')]
+[doc('Run one app with vite dev on its deploy.toml port (no name: pick it from a list). One terminal per app')]
 [group('dev')]
-[positional-arguments]
-run *apps:
-    with-env {GWA_VITE: '{{ EXEC }}vite'} { ^deno run -A --config {{ DENO_CONFIG }} src/config/gateway.ts dev {{ apps }} }
+[script]
+run app="":
+    let apps = (open src/deploy.toml | get apps | columns)
+    # No name: pick one (Esc cancels). The list is deploy.toml's [apps], in its order.
+    let app = if ('{{ app }}' | is-empty) {
+        try { ^gum choose --header 'Run which app?' ...$apps } catch { exit 0 }
+    } else { '{{ app }}' }
+    if $app not-in $apps { error make {msg: $"($app) is not in deploy.toml [apps]: ($apps | str join ', ')"} }
+    # Plain Vite in the foreground: its own output, colors and keys (h, r, o, q). The port and
+    # the /<app>/ path come from deploy.toml through config/app.config.ts.
+    cd $"src/apps/($app)"
+    ^deno run -A --config {{ DENO_CONFIG }} npm:vite dev
 
 [doc('Prune all node_modules, .svelte-kit, .vite, .fallow, deno.lock, build/, dist/, paraglide')]
 [group('dev')]

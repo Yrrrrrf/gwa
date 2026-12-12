@@ -58,7 +58,7 @@ Deno.test("HTTP registry dispatch, faults, body limit and artifact access", asyn
   });
   equal(preflightBlocked.status, 403);
   await preflightBlocked.body?.cancel();
-  // /api/* belongs to the gateway in front of the server (it removes the prefix): no route here may use it.
+  // /api/* belongs to the proxy in front of the server (it removes the prefix): no route here may use it.
   for (const path of ["/api", "/api/notify/send", "/api/health"]) {
     const prefixed = await fetch(`${base()}${path}`, {
       headers: { Authorization: `Bearer ${token()}` },

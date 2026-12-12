@@ -1,7 +1,7 @@
-import { AppSwitcher, Icon, SharedCounter, selfApp, setFavicon } from "#lib";
+import { AppSwitcher, Counter, Icon, selfApp, setFavicon } from "#lib";
 import pkg from "../deno.json" with { type: "json" };
 
-const logo = selfApp().logo; // src/lib/assets/react.svg, under this app's path
+const logo = selfApp().logo; // src/lib/assets/react.svg, served under /react/
 setFavicon(logo);
 
 export default function App() {
@@ -20,7 +20,7 @@ export default function App() {
 					<Icon route="/dashboard" size={24} color="currentColor" />
 					<span className="text-sm opacity-60">Universal Svelte Component</span>
 				</div>
-				<SharedCounter />
+				<Counter />
 			</div>
 		</>
 	);

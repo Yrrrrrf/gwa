@@ -66,8 +66,8 @@ async fn cors(State(context): State<Arc<Context>>, request: Request, next: Next)
     }
     response
 }
-// No route starts with /api: in front of the server, the client's gateway (dev and production)
-// owns /api/* and removes that prefix, so /api/operations reaches /operations here.
+// No route starts with /api: in front of the server, the client's proxy (Vite in dev, serve.ts in
+// production) owns /api/* and removes that prefix, so /api/operations reaches /operations here.
 pub fn router(context: Arc<Context>) -> Router {
     let limit = context.config.server.max_body_bytes;
     Router::new()
@@ -210,7 +210,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn operations_live_outside_the_gateways_api_prefix() {
+    async fn operations_live_outside_the_proxys_api_prefix() {
         let config = crate::shared::config::fixture();
         let registry = Arc::new(crate::service::registry(&config).unwrap());
         let cancellation = CancellationToken::new();
@@ -237,7 +237,7 @@ mod tests {
         let (status, body) = request(addr, "GET", "/operations", true).await;
         assert_eq!(status, 200);
         assert!(body.contains("notify.send"), "{body}");
-        // /api/* is the gateway's (it strips the prefix before forwarding): nothing here answers under it.
+        // /api/* is the client proxy's (it strips the prefix before forwarding): nothing here answers under it.
         for (method, path) in [
             ("GET", "/api"),
             ("POST", "/api/notify/send"),

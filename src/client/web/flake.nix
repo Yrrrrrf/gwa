@@ -23,6 +23,7 @@
             deno # runtime · install · test · task runner
             nushell # shell runner for just recipes
             just # justfile commands (client.just)
+            gum # `just run`: the app picker
             nodejs # peer requirement for some vite/npm: deps
             podman # container engine
             podman-compose # container orchestration

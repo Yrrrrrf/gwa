@@ -25,7 +25,7 @@ export default defineGWA({
 			// Its generated files stay in this app's .svelte-kit/, whichever folder the config is loaded
 			// from (tests run from src/, editors from the folder they opened): by default it is cwd-relative.
 			outDir: new URL(".svelte-kit", import.meta.url).pathname,
-			// Its path from deploy.toml ("" when it is the home app), like `base` for the other apps.
+			// /svelte from deploy.toml: SvelteKit takes its base here, not from Vite's `base`.
 			paths: { base: kitBase(app) },
 		}) as PluginOption,
 	],

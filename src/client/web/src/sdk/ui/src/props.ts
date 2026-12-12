@@ -18,9 +18,6 @@ export interface AppSwitcherProps {
 	every?: number;
 }
 
-// The shared counter takes no props: its value is the one every app shares.
-export type SharedCounterProps = Record<string, never>;
-
 export interface SdkBadgeProps {
 	label?: string;
 	status?: string;

@@ -8,117 +8,98 @@ const { existsSync, readFileSync } = (await import(FS)) as {
 	readFileSync(path: URL, encoding: "utf8"): string;
 };
 
-/** web/src/deploy.toml: the one source of every public address (shared with the server). */
+/** web/src/deploy.toml: where every app lives (shared with the server). */
 export const DEPLOY_FILE = new URL("../deploy.toml", import.meta.url);
 /** web/src/apps/: one folder per app, named as in deploy.toml. */
 export const APPS_DIR = new URL("../apps/", import.meta.url);
 
+export interface App {
+	readonly name: string;
+	/** Its `vite dev` port: http://localhost:<port>/<name>/ */
+	readonly port: number;
+}
+
 export interface Deploy {
 	readonly domain: string;
-	/** The one public host: https://<host>.<domain> */
+	/** The public host: https://<host>.<domain> */
 	readonly host: string;
-	/** The app served at "/". */
-	readonly home: string;
-	/** Every app, in button order; each is served at /<name>/ (the home app at /). */
-	readonly apps: readonly string[];
-	readonly gateway: {
-		/** Where the gateway listens: http://127.0.0.1:<port>/ (dev servers or builds) */
-		readonly port: number;
-		/** Where the gateway sends /api (no trailing slash). */
-		readonly api: string;
-	};
+	/** Where this machine's server listens (no trailing slash): /api goes there. */
+	readonly api: string;
+	/** Every app, in button order; "/" goes to the first. */
+	readonly apps: readonly App[];
 }
 
 /** The path prefix the server owns: never an app name. */
 export const API_PREFIX = "/api";
-const RESERVED = new Set([API_PREFIX.slice(1)]);
 const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/; // one DNS label, also a safe URL segment
 const DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
-const KEYS = {
-	top: ["domain", "host", "home", "apps", "gateway"],
-	gateway: ["port", "api"],
-};
+const KEYS = ["domain", "host", "api", "apps"];
 
 function fail(message: string): never {
 	throw new Error(`${DEPLOY_FILE.pathname}: ${message}`);
 }
 
-function onlyKeys(
-	table: Record<string, unknown>,
-	allowed: string[],
-	where: string,
-) {
-	for (const key of Object.keys(table))
-		if (!allowed.includes(key))
-			fail(`unknown key ${where}${key} (allowed: ${allowed.join(", ")})`);
-}
+const isPort = (value: unknown): value is number =>
+	Number.isInteger(value) &&
+	(value as number) >= 1 &&
+	(value as number) <= 65535;
 
-/** Validates deploy.toml text: shape, names, the home app and the gateway. */
+/** Validates deploy.toml text: keys, names, ports and the API address. */
 export function parseDeploy(text: string): Deploy {
 	const raw = parse(text) as Record<string, unknown>;
-	onlyKeys(raw, KEYS.top, "");
-	const {
-		domain,
-		host,
-		home,
-		apps,
-		gateway: gw,
-	} = raw as {
-		domain?: unknown;
-		host?: unknown;
-		home?: unknown;
-		apps?: unknown;
-		gateway?: { port?: unknown; api?: unknown };
-	};
+	for (const key of Object.keys(raw))
+		if (!KEYS.includes(key))
+			fail(`unknown key ${key} (allowed: ${KEYS.join(", ")})`);
+	const { domain, host, api, apps } = raw;
+
 	if (typeof domain !== "string" || !DOMAIN.test(domain))
 		fail(`domain must be a domain name (got ${JSON.stringify(domain)})`);
 	if (typeof host !== "string" || !LABEL.test(host))
 		fail(`host must be a subdomain label (got ${JSON.stringify(host)})`);
-	if (!Array.isArray(apps) || apps.length === 0)
-		fail("apps must list at least one app");
-	for (const name of apps) {
-		if (typeof name !== "string" || !LABEL.test(name))
-			fail(
-				`apps: ${JSON.stringify(name)} must be a lowercase name (a-z, 0-9, -)`,
-			);
-		if (RESERVED.has(name))
+	const apiUrl =
+		typeof api === "string" && URL.canParse(api) ? new URL(api) : undefined;
+	if (
+		!apiUrl ||
+		!["http:", "https:"].includes(apiUrl.protocol) ||
+		apiUrl.search ||
+		apiUrl.hash
+	)
+		fail("api must be an http(s) URL without query or fragment");
+
+	if (
+		typeof apps !== "object" ||
+		apps === null ||
+		Array.isArray(apps) ||
+		!Object.keys(apps).length
+	)
+		fail("[apps] must list at least one app: name = dev port");
+	const list = Object.entries(apps).map(([name, port]) => {
+		if (!LABEL.test(name))
+			fail(`apps: "${name}" must be a lowercase name (a-z, 0-9, -)`);
+		if (`/${name}` === API_PREFIX)
 			fail(`apps: "${name}" is reserved for the server (${API_PREFIX}/*)`);
+		if (!isPort(port))
+			fail(
+				`apps.${name} must be its dev port (1-65535), got ${JSON.stringify(port)}`,
+			);
+		return { name, port };
+	});
+	// Two dev servers cannot share a port, nor take the server's.
+	const apiPort = Number(
+		apiUrl.port || (apiUrl.protocol === "https:" ? 443 : 80),
+	);
+	const taken = new Map<number, string>([[apiPort, "api"]]);
+	for (const { name, port } of list) {
+		if (taken.has(port))
+			fail(`apps.${name}: port ${port} is already used by ${taken.get(port)}`);
+		taken.set(port, name);
 	}
-	if (new Set(apps).size !== apps.length) fail("apps: names must be unique");
-	if (typeof home !== "string" || !apps.includes(home))
-		fail(`home must be one of apps (got ${JSON.stringify(home)})`);
-	if (typeof gw !== "object" || gw === null) fail("[gateway] is required");
-	onlyKeys(gw, KEYS.gateway, "gateway.");
-	if (
-		typeof gw.port !== "number" ||
-		!Number.isInteger(gw.port) ||
-		gw.port < 1 ||
-		gw.port > 65535
-	)
-		fail("gateway.port must be a port number (1-65535)");
-	const api =
-		typeof gw.api === "string" && URL.canParse(gw.api)
-			? new URL(gw.api)
-			: undefined;
-	if (
-		!api ||
-		!["http:", "https:"].includes(api.protocol) ||
-		api.search ||
-		api.hash
-	)
-		fail("gateway.api must be an http(s) URL without query or fragment");
-	return {
-		domain,
-		host,
-		home,
-		apps: apps as string[],
-		gateway: { port: gw.port, api: api.href.replace(/\/+$/, "") },
-	};
+	return { domain, host, api: apiUrl.href.replace(/\/+$/, ""), apps: list };
 }
 
 /** Checks every listed app against apps/: its folder, its deno.json name and its logo. */
 export function checkApps(deploy: Deploy, appsDir: URL = APPS_DIR): Deploy {
-	for (const name of deploy.apps) {
+	for (const { name } of deploy.apps) {
 		const manifest = new URL(`${name}/deno.json`, appsDir);
 		if (!existsSync(manifest))
 			fail(`apps: "${name}" has no apps/${name}/deno.json`);
@@ -139,37 +120,58 @@ export function checkApps(deploy: Deploy, appsDir: URL = APPS_DIR): Deploy {
 export const loadDeploy = (): Deploy =>
 	checkApps(parseDeploy(readFileSync(DEPLOY_FILE, "utf8")));
 
-/** https://<host>.<domain>: the one public origin. */
+/** https://<host>.<domain>: the public origin. */
 export const publicOrigin = (deploy: Deploy) =>
 	`https://${deploy.host}.${deploy.domain}`;
 
-/** Where an app is served: "/" for home, "/<name>/" for the rest (always ends in "/"). */
-export const appBase = (deploy: Deploy, name: string) =>
-	name === deploy.home ? "/" : `/${name}/`;
+/** One app from deploy.toml, or a clear error naming the file. */
+export function findApp(deploy: Deploy, name: string): App {
+	const app = deploy.apps.find((app) => app.name === name);
+	if (!app)
+		fail(
+			`apps/${name} is not in [apps]: add \`${name} = <dev port>\` to serve it`,
+		);
+	return app;
+}
+
+/** Where an app is served, in dev and in production: "/<name>/". */
+export const appBase = (name: string) => `/${name}/`;
 
 /** The app's logo inside its folder; served at <base><name>.svg. */
 export const logoFile = (name: string) => `src/lib/assets/${name}.svg`;
 
 /** What a running app knows about all of them: injected by app.config.ts, read with @sdk/core gwa(). */
-export const gwaInfo = (deploy: Deploy, self: string): GwaInfo => ({
+export const gwaInfo = (
+	deploy: Deploy,
+	self: string,
+	dev: boolean,
+): GwaInfo => ({
 	self,
-	apps: deploy.apps.map((name) => ({
+	dev,
+	apps: deploy.apps.map(({ name, port }) => ({
 		name,
-		base: appBase(deploy, name),
-		logo: `${appBase(deploy, name)}${name}.svg`,
+		port,
+		base: appBase(name),
+		logo: `${appBase(name)}${name}.svg`,
 	})),
 	api: API_PREFIX,
 });
 
-/** Who answers a request path: the API (path with /api removed), or an app. */
+/** Who answers a production request path. */
 export type Route =
-	| { readonly kind: "api"; readonly path: string }
-	| { readonly kind: "app"; readonly name: string };
+	| { readonly kind: "api"; readonly path: string } // the path with /api removed
+	| { readonly kind: "app"; readonly name: string }
+	| { readonly kind: "redirect"; readonly to: string }
+	| { readonly kind: "none" };
 
 export function route(deploy: Deploy, pathname: string): Route {
 	if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`))
 		return { kind: "api", path: pathname.slice(API_PREFIX.length) || "/" };
-	const first = pathname.split("/")[1] ?? "";
-	const name = deploy.apps.find((app) => app !== deploy.home && app === first);
-	return { kind: "app", name: name ?? deploy.home };
+	if (pathname === "/")
+		return { kind: "redirect", to: appBase(deploy.apps[0].name) };
+	const [, first = "", ...rest] = pathname.split("/");
+	if (!deploy.apps.some((app) => app.name === first)) return { kind: "none" };
+	return rest.length
+		? { kind: "app", name: first }
+		: { kind: "redirect", to: appBase(first) };
 }

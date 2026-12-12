@@ -11,10 +11,10 @@ ci *flags: (test flags) (check flags)
 build *flags:
     ^{{ CLI }} exec {{ flags }} --title BUILD --select all --cwd 'src/apps/*' -- {{ EXEC }}vite build
 
-[doc('Serve the builds on one origin: production (behind a tunnel that adds TLS). Port and API: deploy.toml [gateway]')]
+[doc('Serve the builds and /api on one origin: production, behind a tunnel that adds TLS (GWA_SERVE_PORT, default 4173)')]
 [group('deploy')]
 serve:
-    ^deno run -A --config {{ DENO_CONFIG }} src/config/gateway.ts serve
+    @^deno run -A --config {{ DENO_CONFIG }} src/config/serve.ts
 
 [doc('Build, then serve the builds exactly as production does')]
 [group('deploy')]

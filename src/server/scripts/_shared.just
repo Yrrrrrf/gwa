@@ -37,7 +37,7 @@ _environment profile="dev":
         $cfg = ($cfg | merge deep (open ($"config/profiles/($profile).toml")))
         # The production origin comes only from client/web/src/deploy.toml (GWA_DEPLOY points tests at another
         # file): https://<host>.<domain>, the one origin of every app and of this server (at /api/*, which
-        # the client's gateway forwards without the prefix). Same origin: browsers send no CORS preflight,
+        # the client's serve.ts forwards without the prefix). Same origin: browsers send no CORS preflight,
         # so CORS lists only that origin (the engine requires a non-empty list in prod). In dev the server's
         # own address is its public_origin (set below, once host and port are known) and CORS stays empty:
         # the engine allows loopback and private-network origins in dev.
@@ -46,9 +46,10 @@ _environment profile="dev":
         let label = '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
         if ($deploy.domain? | describe) != string or $deploy.domain !~ '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$' { error make {msg: "deploy.toml: domain must be a domain name"} }
         if ($deploy.host? | describe) != string or $deploy.host !~ $label { error make {msg: "deploy.toml: host must be a subdomain label"} }
-        let apps = ($deploy.apps? | default [])
-        if ($apps | describe) !~ '^list' or ($apps | is-empty) or ($apps | any {|app| ($app | describe) != string or $app !~ $label }) { error make {msg: "deploy.toml: apps must list lowercase app names"} }
-        if "api" in $apps { error make {msg: "deploy.toml: the app name api is reserved for this server (/api/*)"} }
+        # [apps]: name = dev port, for lowercase names and real ports.
+        let apps = ($deploy.apps? | default {})
+        if ($apps | describe) !~ '^record' or ($apps | is-empty) or ($apps | transpose name port | any {|app| $app.name !~ $label or ($app.port | describe) != int or $app.port < 1 or $app.port > 65535 }) { error make {msg: "deploy.toml: [apps] must map lowercase app names to dev ports"} }
+        if "api" in ($apps | columns) { error make {msg: "deploy.toml: the app name api is reserved for this server (/api/*)"} }
         let public_origin = if $profile == prod { $"https://($deploy.host).($deploy.domain)" } else { "http://127.0.0.1" }
         let cors_origins = if $profile == prod { [$public_origin] } else { [] }
         $cfg = ($cfg | upsert server.public_origin $public_origin | upsert server.cors_origins $cors_origins)

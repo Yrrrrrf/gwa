@@ -9,7 +9,7 @@ import { createClient } from "./client.ts";
 import { API_PATH, resolveEndpoints, toWebSocketUrl } from "./endpoints.ts";
 
 // The client holds no URLs: it takes the API from the page's origin. These tests check it
-// against deploy.toml's real origins (dev gateway and production), so they never repeat one.
+// against deploy.toml's real origins (each app's dev port, and production), so they never repeat one.
 const deploy = loadDeploy();
 const page = (origin: string) => ({
 	origin,
@@ -18,13 +18,16 @@ const page = (origin: string) => ({
 
 Deno.test("the client's /api is deploy.toml's /api (one constant on both sides)", () => {
 	assertEquals(API_PATH, API_PREFIX);
-	assertEquals(gwaInfo(deploy, deploy.home).api, API_PATH);
+	assertEquals(gwaInfo(deploy, deploy.apps[0].name, true).api, API_PATH);
 });
 
 for (const [where, origin, ws] of [
-	["dev gateway", `http://127.0.0.1:${deploy.gateway.port}`, "ws:"],
-	["production", publicOrigin(deploy), "wss:"],
-] as const) {
+	...deploy.apps.map(
+		({ name, port }) =>
+			[`${name}'s dev port`, `http://localhost:${port}`, "ws:"] as const,
+	),
+	["production", publicOrigin(deploy), "wss:"] as const,
+]) {
 	Deno.test(`a page on the ${where} talks to /api and /api/ws on its own origin`, () => {
 		const cfg = resolveEndpoints({}, page(origin));
 		assertEquals(cfg.apiBase, `${origin}${API_PATH}`);

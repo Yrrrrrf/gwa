@@ -62,11 +62,10 @@ Deno.test("configuration rejects port collisions, unsafe projects and implicit p
 // A fork changes only deploy.toml: the runtime config follows it (reserved example.com domain).
 const DEPLOY = `domain = "example.com"
 host = "shop"
-home = "web"
-apps = ["web", "admin"]
-[gateway]
-port = 5173
 api = "http://127.0.0.1:9090"
+[apps]
+web = 5173
+admin = 5174
 `;
 
 Deno.test("configuration derives the public origin and CORS from deploy.toml", async () => {
@@ -83,7 +82,7 @@ Deno.test("configuration derives the public origin and CORS from deploy.toml", a
     const built = await just(dir, ["_environment", "prod"], prod);
     assert(built.success, built.stderr);
     const server = (await readRuntime(`${dir}/.state/gwa-prod.json`)).server;
-    // One origin for every app and the API (at /api via the client's gateway): CORS is just that origin.
+    // One origin for every app and the API (at /api via the client's serve.ts): CORS is just that origin.
     equal(server.public_origin, "https://shop.example.com");
     equal(server.cors_origins, ["https://shop.example.com"]);
 
@@ -109,10 +108,13 @@ Deno.test("configuration derives the public origin and CORS from deploy.toml", a
       const [broken, why] of [
         [DEPLOY.replace('"example.com"', '"localhost"'), "domain must be a domain name"],
         [DEPLOY.replace('host = "shop"', 'host = "Shop Front"'), "host must be a subdomain label"],
-        [DEPLOY.replace('["web", "admin"]', "[]"), "apps must list"],
-        [DEPLOY.replace('["web", "admin"]', '["web", "Admin"]'), "apps must list"],
-        [DEPLOY.replace('["web", "admin"]', '["web", "api"]'), "reserved"],
-        // the old layout: [api] host and [apps] table instead of host and a list
+        [DEPLOY.replace(/web = 5173\nadmin = 5174\n/, ""), "[apps] must map"],
+        [DEPLOY.replace("admin = 5174", "Admin = 5174"), "[apps] must map"],
+        [DEPLOY.replace("admin = 5174", 'admin = "5174"'), "[apps] must map"],
+        [DEPLOY.replace("admin = 5174", "admin = 70000"), "[apps] must map"],
+        [DEPLOY.replace("admin = 5174", "api = 5174"), "reserved"],
+        // the older layouts: a list of names, and [api] host with [apps] subdomains
+        [DEPLOY.replace(/\[apps\][\s\S]*/, 'apps = ["web", "admin"]\n'), "[apps] must map"],
         [
           'domain = "example.com"\n[api]\nhost = "shop-api"\n[apps]\nweb = "shop"\n',
           "host must be",
@@ -131,9 +133,9 @@ Deno.test("configuration derives the public origin and CORS from deploy.toml", a
   }
 });
 
-// Both sides of the one origin: the client's gateway sends /api to deploy.toml gateway.api, which by
-// default is this server's own default HTTP port (config/server.toml http_bind).
-Deno.test("the client's default gateway.api is this server's default HTTP port", async () => {
+// Both sides agree: the client (Vite in dev, serve.ts in production) sends /api to deploy.toml api,
+// which by default is this server's own default HTTP port (config/server.toml http_bind).
+Deno.test("the client's default api is this server's default HTTP port", async () => {
   const read = async (file: string) => {
     const out = await new Deno.Command("nu", {
       args: ["--no-config-file", "-c", `open '${file}' | to json`],
@@ -144,7 +146,7 @@ Deno.test("the client's default gateway.api is this server's default HTTP port",
   const root = new URL("../../../", import.meta.url).pathname;
   const deploy = await read(`${root}../client/web/src/deploy.toml`);
   const server = await read(`${root}config/server.toml`);
-  const api = new URL(deploy.gateway.api);
+  const api = new URL(deploy.api);
   equal(api.hostname, "127.0.0.1");
   equal(api.port, server.server.http_bind.split(":").pop());
 });

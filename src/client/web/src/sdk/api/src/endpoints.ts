@@ -1,5 +1,5 @@
-// The API lives on the page's own origin at /api: the gateway (config/gateway.ts, dev and production)
-// routes /api/* to the server, from deploy.toml. So the client holds no URLs at all: it derives
+// The API lives on the page's own origin at /api: Vite's proxy in dev, config/serve.ts in production,
+// both forward /api/* to the server from deploy.toml. So the client holds no URLs at all: it derives
 // them from where the page is. Outside a page (tests, tools), pass the API's root explicitly.
 
 /** The API's path on the page's origin (deploy.ts API_PREFIX; also GwaInfo.api). */
