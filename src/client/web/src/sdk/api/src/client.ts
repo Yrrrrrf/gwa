@@ -209,7 +209,7 @@ type RpcReply<T> = {
 export function createClient(options: ClientOptions = {}): GwaClient {
 	const endpoints = resolveEndpoints(options.endpoints);
 	const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-	const at = (path: string) => `${endpoints.apiOrigin}${path}`;
+	const at = (path: string) => `${endpoints.apiBase}${path}`;
 	const segment = encodeURIComponent;
 
 	// The two request shapes every endpoint below is built from.
@@ -234,14 +234,14 @@ export function createClient(options: ClientOptions = {}): GwaClient {
 		endpoints,
 		health: () => get<HealthProbe>("/health"),
 		ready: () => get<ReadyProbe>("/ready"),
-		operations: () => get<OperationsList>("/api", true),
+		operations: () => get<OperationsList>("/operations", true),
 		invoke: <TResult = unknown>(
 			service: string,
 			operation: string,
 			payload: unknown,
 		) =>
 			post<TResult>(
-				`/api/${segment(service)}/${segment(operation)}`,
+				`/operations/${segment(service)}/${segment(operation)}`,
 				payload ?? {},
 			),
 		async rpc<TResult = unknown>(

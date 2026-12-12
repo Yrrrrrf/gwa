@@ -1,10 +1,10 @@
 # dev.just — run, live preview, and prepare workspace
 
-[doc('Run an app on the dev server')]
+[doc('Run every app behind one origin: http://127.0.0.1:<gateway.port>/ (deploy.toml). Name apps to start only those')]
 [group('dev')]
 [positional-arguments]
-run *flags:
-    ^{{ CLI }} exec {{ flags }} --title DEV --select one --cwd 'src/apps/*' -- {{ EXEC }}vite dev
+run *apps:
+    with-env {GWA_VITE: '{{ EXEC }}vite'} { ^deno run -A --config {{ DENO_CONFIG }} src/config/gateway.ts dev {{ apps }} }
 
 [doc('Prune all node_modules, .svelte-kit, .vite, .fallow, deno.lock, build/, dist/, paraglide')]
 [group('dev')]

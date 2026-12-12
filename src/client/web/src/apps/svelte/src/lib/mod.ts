@@ -1,1 +1,2 @@
-export { Counter, Icon, setFavicon } from "@sdk/ui";
+export { AppSwitcher, Icon, SharedCounter, setFavicon } from "@sdk/ui";
+export { selfApp } from "@sdk/core";

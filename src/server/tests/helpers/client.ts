@@ -40,7 +40,7 @@ export const api = up(
   }),
 );
 export async function invoke(operation: string, payload: Record<string, unknown>) {
-  return await api<Record<string, unknown>>(`/api/${operation.replace(".", "/")}`, {
+  return await api<Record<string, unknown>>(`/operations/${operation.replace(".", "/")}`, {
     method: "POST",
     body: payload,
   });

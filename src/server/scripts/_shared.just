@@ -35,14 +35,22 @@ _environment profile="dev":
         mut cfg = {}
         for file in [server database services toolchains] { $cfg = ($cfg | merge deep (open ($"config/($file).toml"))) }
         $cfg = ($cfg | merge deep (open ($"config/profiles/($profile).toml")))
-        # Production origins come only from client/web/src/deploy.toml (GWA_DEPLOY points tests at another
-        # file): https://<host>.<domain> for the API and every app. In dev the server's own address is its
-        # public_origin (set below, once host and port are known; api.dev is only where the client looks),
-        # and CORS stays empty: the engine allows loopback and private-network origins in dev.
+        # The production origin comes only from client/web/src/deploy.toml (GWA_DEPLOY points tests at another
+        # file): https://<host>.<domain>, the one origin of every app and of this server (at /api/*, which
+        # the client's gateway forwards without the prefix). Same origin: browsers send no CORS preflight,
+        # so CORS lists only that origin (the engine requires a non-empty list in prod). In dev the server's
+        # own address is its public_origin (set below, once host and port are known) and CORS stays empty:
+        # the engine allows loopback and private-network origins in dev.
         let deploy = (open ($env.GWA_DEPLOY? | default ../client/web/src/deploy.toml))
-        let public_origin = if $profile == prod { $"https://($deploy.api.host).($deploy.domain)" } else { "http://127.0.0.1" }
-        let cors_origins = if $profile == prod { $deploy.apps | values | each {|host| $"https://($host).($deploy.domain)" } } else { [] }
-        if $profile == prod and ($cors_origins | is-empty) { error make {msg: "deploy.toml lists no apps for production CORS"} }
+        # The rules client/web/src/config/deploy.ts applies too, for what the server uses: both sides check.
+        let label = '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+        if ($deploy.domain? | describe) != string or $deploy.domain !~ '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$' { error make {msg: "deploy.toml: domain must be a domain name"} }
+        if ($deploy.host? | describe) != string or $deploy.host !~ $label { error make {msg: "deploy.toml: host must be a subdomain label"} }
+        let apps = ($deploy.apps? | default [])
+        if ($apps | describe) !~ '^list' or ($apps | is-empty) or ($apps | any {|app| ($app | describe) != string or $app !~ $label }) { error make {msg: "deploy.toml: apps must list lowercase app names"} }
+        if "api" in $apps { error make {msg: "deploy.toml: the app name api is reserved for this server (/api/*)"} }
+        let public_origin = if $profile == prod { $"https://($deploy.host).($deploy.domain)" } else { "http://127.0.0.1" }
+        let cors_origins = if $profile == prod { [$public_origin] } else { [] }
         $cfg = ($cfg | upsert server.public_origin $public_origin | upsert server.cors_origins $cors_origins)
         if $profile == prod and (not ($public_origin | str starts-with 'https://') or ($public_origin =~ '^https://(localhost|127\.0\.0\.1)(:|/|$)')) {
             error make {msg: "production requires a non-loopback HTTPS public_origin"}

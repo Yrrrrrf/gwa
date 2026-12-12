@@ -18,7 +18,7 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
 
 ### 1. `app.config.ts`
 
-- **What**: Reusable Vite configuration factory (`defineGWA`) for SvelteKit applications (e.g., `apps/vision`).
+- **What**: Reusable Vite configuration factory (`defineGWA`) for every app: its `base` path and `__GWA__` info from `deploy.toml` (see 6), `version.json`, the output folder, vendor chunks (`vendorChunks: false` for SvelteKit), SDK aliases.
 - **How**:
   - Anchors `@sdk` and `@sdk/*` using `new URL("../sdk", import.meta.url).pathname` (stable Web API, immune to `process.cwd()` drift).
   - Returns `defineConfig({ ... })` synchronously with `tailwindcss()` and `sveltekit({ adapter })`.
@@ -83,5 +83,16 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
 
 ### 6. `deploy.ts` (reads `deploy.toml`)
 
-- **What**: `deploy.toml` is the one source of every public origin, shared with the server: `domain`, `[api]` (`host`, `dev`) and `[apps]` (app name → subdomain). `deploy.ts` loads and validates it; `app.config.ts` injects the API origin as `VITE_GWA_API_ORIGIN`: `api.dev` in `vite dev`/tests, `https://<api.host>.<domain>` in `vite build`. The server derives its `public_origin` and production CORS from the same file.
-- Keep public URLs in this file. Each `[apps]` entry names an app under `src/apps/`. The SDK tests check that production origins use HTTPS and stay off loopback. Run `gwa new-app <name>` from the web client to add an app and register its origin, or pass `--local` to keep the app local. Moving an app to another origin means editing this file, rebuilding the client, and restarting the server.
+- **What**: `deploy.toml` is the one source of every public address, shared with the server. Everything lives on **one origin**, by path: `/` is the `home` app, `/<app>/` every other app in `apps`, `/api/*` the server (with the `/api` prefix removed). The gateway (`[gateway]`: its port, and where `/api` goes) is that origin in dev and in production; production is reached as `https://<host>.<domain>` through a tunnel that adds TLS.
+- **How**: `parseDeploy` validates the file (unknown keys, names, `home` in `apps`, `api` reserved, port and URL shapes); `checkApps` checks each app has `apps/<name>/deno.json` named `@apps/<name>` and its logo `src/lib/assets/<name>.svg`; `route()` decides who answers a path. `app.config.ts` gives each app its `base` (`kitBase` for SvelteKit's `paths.base`) and injects `gwaInfo` as the `__GWA__` constant, which `@sdk/core` `gwa()` reads: app names, paths and logos, and `/api`. Each build also gets `<base>version.json` (`{name, version}`), what the app buttons probe.
+- **Why one origin**: no CORS (the API is same-origin), apps share `localStorage`, cookies and `BroadcastChannel` (`@sdk/state` `createSharedState`), and no app knows another's URL: links are plain paths, identical in dev and production. The trade-off: apps are not isolated from each other, which fits apps of one project sharing one SDK.
+- **Why `__GWA__`, not `import.meta.env.GWA`**: Vitest backs `import.meta.env` with the shared process environment and loads every project's config, so one app's value leaked into another app's tests. The app tests assert each app sees itself.
+- **Rules**: run `gwa new-app <name>` from the web client, then add the name to `apps`. Moving the deployment means editing `domain`/`host`, rebuilding the client and restarting the server. The server checks the same file (`src/server/scripts/_shared.just`) and a server test checks `gateway.api` points at the server's default HTTP port.
+
+### 7. `gateway.ts` (the one origin, dev and production)
+
+- **`just run [app...]`**: `gateway.ts dev` binds `gateway.port`, starts `vite dev` for each app on a free port (all apps, or those named) and forwards to it: HTTP and WebSockets (live reload), paths unchanged. `/api/*` goes to `gateway.api` without the prefix and without the browser's `Origin` (the gateway is the caller). An app not started answers 502 and shows as offline in the other apps' buttons. Ctrl-C stops every app.
+- **`just serve`** (production) / **`just preview`** (build, then serve): `gateway.ts serve` serves `build/<app>/<version>/spa/` with `@std/http` `serveDir`: SPA fallback to the app's `index.html`, `/react` → `/react/`, a year of cache for hashed files (`assets/`, `_app/immutable/`), `no-cache` for the rest. It listens on 127.0.0.1: put a tunnel (Cloudflare) or any TLS proxy in front.
+- **Per machine**: `GWA_GATEWAY_PORT` and `GWA_GATEWAY_API` override `[gateway]` (like the server's ports in its `.env`).
+- **Why no Caddy/nginx**: the gateway already is the static server and the `/api` proxy, from the same `route()`; one implementation, tested once, for dev and production.
+- **Tests** (`config/*.test.ts`): the gateway against fake apps and a fake API (paths, prefix, `Origin`, WebSockets with subprotocol, 502s), and serving fake builds as production must.

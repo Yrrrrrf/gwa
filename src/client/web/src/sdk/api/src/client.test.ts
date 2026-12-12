@@ -4,7 +4,7 @@ import { ApiFault, createClient } from "./client.ts";
 // A real local WebSocket server; `reply` decides how it answers the auth message.
 async function withSocketServer(
 	reply: (auth: unknown) => unknown | undefined,
-	run: (apiOrigin: string) => Promise<void>,
+	run: (apiBase: string) => Promise<void>,
 ): Promise<void> {
 	const server = Deno.serve(
 		{ hostname: "127.0.0.1", port: 0, onListen: () => {} },
@@ -24,15 +24,12 @@ async function withSocketServer(
 	}
 }
 
-// Only apiOrigin matters here: a real local WebSocket server.
-const clientFor = (apiOrigin: string, socketTimeoutMs?: number) =>
+// Only apiBase matters here: a real local WebSocket server.
+const clientFor = (apiBase: string, socketTimeoutMs?: number) =>
 	createClient({
 		getToken: () => "test-token",
 		socketTimeoutMs,
-		endpoints: {
-			environment: "dev",
-			apiOrigin,
-		},
+		endpoints: { apiBase },
 	});
 
 Deno.test("connectSocket - resolves once the server accepts the token", async () => {
@@ -42,8 +39,8 @@ Deno.test("connectSocket - resolves once the server accepts the token", async ()
 			received = auth;
 			return { authenticated: true };
 		},
-		async (apiOrigin) => {
-			const session = await clientFor(apiOrigin).connectSocket();
+		async (apiBase) => {
+			const session = await clientFor(apiBase).connectSocket();
 			assertEquals(received, { auth: "test-token" });
 			session.close();
 		},
@@ -53,9 +50,9 @@ Deno.test("connectSocket - resolves once the server accepts the token", async ()
 Deno.test("connectSocket - rejects when the server refuses the token", async () => {
 	await withSocketServer(
 		() => ({ authenticated: false }),
-		async (apiOrigin) => {
+		async (apiBase) => {
 			const fault = await assertRejects(
-				() => clientFor(apiOrigin).connectSocket(),
+				() => clientFor(apiBase).connectSocket(),
 				ApiFault,
 			);
 			assertEquals(fault.code, "unauthorized");
@@ -66,10 +63,10 @@ Deno.test("connectSocket - rejects when the server refuses the token", async () 
 Deno.test("connectSocket - times out when the server never answers", async () => {
 	await withSocketServer(
 		() => undefined,
-		async (apiOrigin) => {
+		async (apiBase) => {
 			const started = Date.now();
 			const fault = await assertRejects(
-				() => clientFor(apiOrigin, 150).connectSocket(),
+				() => clientFor(apiBase, 150).connectSocket(),
 				ApiFault,
 			);
 			assertEquals(fault.code, "ws_timeout");
@@ -83,17 +80,13 @@ Deno.test("connectSocket - times out when the server never answers", async () =>
 });
 
 Deno.test("connectSocket - rejects without a token, before opening a socket", async () => {
-	const client = createClient({
-		endpoints: {
-			environment: "dev",
-			apiOrigin: "http://127.0.0.1:1",
-		},
-	});
+	const client = createClient({ endpoints: { apiBase: "http://127.0.0.1:1" } });
 	const fault = await assertRejects(() => client.connectSocket(), ApiFault);
 	assertEquals(fault.code, "unauthorized");
 });
 
 // ── HTTP: a fake fetch records each request and answers from a table ─────────
+// As in a page: the API at /api on the page's origin; routes are the server's own paths.
 
 type Seen = {
 	url: string;
@@ -116,16 +109,14 @@ function fakeHttp(routes: Record<string, () => Response>) {
 			body: init.body ? JSON.parse(String(init.body)) : undefined,
 		});
 		return (
-			routes[new URL(url).pathname] ?? (() => new Response("", { status: 404 }))
+			routes[new URL(url).pathname.replace(/^\/api/, "")] ??
+			(() => new Response("", { status: 404 }))
 		)();
 	}) as typeof fetch;
 	const client = createClient({
 		fetchImpl,
 		getToken: () => "t0k",
-		endpoints: {
-			environment: "dev",
-			apiOrigin: "http://api.example.com",
-		},
+		endpoints: { apiBase: "https://app.example.com/api" },
 	});
 	return { client, seen };
 }
@@ -138,7 +129,7 @@ Deno.test("http - probes are unauthenticated GETs; operations sends the token", 
 	const { client, seen } = fakeHttp({
 		"/health": json({ alive: true }),
 		"/ready": json({ ready: true }),
-		"/api": json({ operations: ["a"] }),
+		"/operations": json({ operations: ["a"] }),
 	});
 	assertEquals(await client.health(), { alive: true });
 	assertEquals(await client.ready(), { ready: true });
@@ -146,16 +137,16 @@ Deno.test("http - probes are unauthenticated GETs; operations sends the token", 
 	assertEquals(
 		seen.map((s) => [s.method, s.url, s.headers.Authorization]),
 		[
-			["GET", "http://api.example.com/health", undefined],
-			["GET", "http://api.example.com/ready", undefined],
-			["GET", "http://api.example.com/api", "Bearer t0k"],
+			["GET", "https://app.example.com/api/health", undefined],
+			["GET", "https://app.example.com/api/ready", undefined],
+			["GET", "https://app.example.com/api/operations", "Bearer t0k"],
 		],
 	);
 });
 
 Deno.test("http - invoke POSTs JSON to an encoded service/operation path", async () => {
 	const { client, seen } = fakeHttp({
-		"/api/my%20svc/do%2Fit": json({ ok: 1 }),
+		"/operations/my%20svc/do%2Fit": json({ ok: 1 }),
 	});
 	assertEquals(await client.invoke("my svc", "do/it", { x: 1 }), { ok: 1 });
 	assertEquals(seen[0].method, "POST");

@@ -11,11 +11,15 @@ ci *flags: (test flags) (check flags)
 build *flags:
     ^{{ CLI }} exec {{ flags }} --title BUILD --select all --cwd 'src/apps/*' -- {{ EXEC }}vite build
 
-[doc('Preview production build (builds first, then launches preview server)')]
+[doc('Serve the builds on one origin: production (behind a tunnel that adds TLS). Port and API: deploy.toml [gateway]')]
+[group('deploy')]
+serve:
+    ^deno run -A --config {{ DENO_CONFIG }} src/config/gateway.ts serve
+
+[doc('Build, then serve the builds exactly as production does')]
 [group('deploy')]
 [positional-arguments]
-preview *flags: (build flags)
-    ^{{ CLI }} exec {{ flags }} --title PREVIEW --select one --cwd 'src/apps/*' -- {{ EXEC }}vite preview
+preview *flags: (build flags) serve
 
 [confirm("Ship release to production?")]
 [doc('Publish build release')]

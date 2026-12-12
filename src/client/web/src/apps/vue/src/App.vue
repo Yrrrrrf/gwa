@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Counter, Icon, setFavicon } from "#lib";
+import { AppSwitcher, Icon, SharedCounter, selfApp, setFavicon } from "#lib";
 import pkg from "../deno.json" with { type: "json" };
 
-const logo = "/vue.svg"; // src/lib/assets/vue.svg
+const logo = selfApp().logo; // src/lib/assets/vue.svg, under this app's path
 setFavicon(logo);
 </script>
 
@@ -14,6 +14,7 @@ setFavicon(logo);
 	<div
 		class="min-h-screen bg-base-100 flex flex-col items-center justify-center p-8 text-center gap-6"
 	>
+		<AppSwitcher />
 		<div class="flex items-center gap-3">
 			<img :src="logo" alt="Vue logo" class="w-16 h-16" />
 			<h1 class="text-3xl font-bold">{{ pkg.name }}</h1>
@@ -23,6 +24,6 @@ setFavicon(logo);
 			<Icon route="/dashboard" :size="24" color="currentColor" />
 			<span class="text-sm opacity-60">Universal Svelte Component</span>
 		</div>
-		<Counter />
+		<SharedCounter />
 	</div>
 </template>

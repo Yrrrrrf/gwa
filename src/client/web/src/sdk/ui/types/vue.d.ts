@@ -1,8 +1,10 @@
 import type { DefineComponent } from "vue";
 import type {
+	AppSwitcherProps,
 	CounterProps,
 	IconProps,
 	SdkBadgeProps,
+	SharedCounterProps,
 	ShowcaseProps,
 } from "../src/props.ts";
 
@@ -15,6 +17,8 @@ export declare const Counter: Bridge<
 	}
 >;
 export declare const Icon: Bridge<IconProps>;
+export declare const AppSwitcher: Bridge<AppSwitcherProps>;
+export declare const SharedCounter: Bridge<SharedCounterProps>;
 export declare const SdkBadge: Bridge<SdkBadgeProps>;
 export declare const Showcase: Bridge<ShowcaseProps>;
 

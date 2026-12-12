@@ -1,1 +1,4 @@
 @import "tailwindcss";
+@plugin "daisyui";
+/* The SDK components live outside this app: scan them too, or their classes are never generated. */
+@source "../../../sdk";

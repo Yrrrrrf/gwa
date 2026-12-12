@@ -1,121 +1,67 @@
-// The API origin comes only from deploy.toml: config/app.config.ts injects it as
-// VITE_GWA_API_ORIGIN (api.dev in `vite dev`, https://<api.host>.<domain> in `vite build`).
-// This module holds no URLs of its own.
+// The API lives on the page's own origin at /api: the gateway (config/gateway.ts, dev and production)
+// routes /api/* to the server, from deploy.toml. So the client holds no URLs at all: it derives
+// them from where the page is. Outside a page (tests, tools), pass the API's root explicitly.
 
-export type GwaEnvironment = "dev" | "prod";
+/** The API's path on the page's origin (deploy.ts API_PREFIX; also GwaInfo.api). */
+export const API_PATH = "/api";
 
 export interface EndpointConfig {
-	readonly environment: GwaEnvironment;
-	readonly apiOrigin: string;
-	/** Always derived from apiOrigin: ws(s)://<api host>/ws */
+	/** The API's root, absolute, no trailing slash: <page origin>/api, or the override. */
+	readonly apiBase: string;
+	/** Always derived from apiBase: ws(s)://<same host><same path>/ws */
 	readonly wsUrl: string;
 }
 
 export interface EndpointOverrides {
-	readonly environment?: GwaEnvironment;
-	readonly apiOrigin?: string;
+	/** The API's root as an absolute URL, e.g. http://127.0.0.1:8080 (straight to a server). */
+	readonly apiBase?: string;
 }
 
-type EnvRecord = Readonly<Record<string, string | boolean | undefined>>;
-type MetaWithEnv = ImportMeta & { readonly env?: EnvRecord };
+/** The part of `location` the endpoints need (a page's location, or a stand-in in tests). */
+export type PageLocation = Pick<Location, "origin" | "protocol">;
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const stripTrailingSlash = (url: string) => url.replace(/\/+$/, "");
 
-function readRuntimeEnv(): EnvRecord {
-	const metaEnv = (import.meta as MetaWithEnv).env;
-	if (metaEnv) return metaEnv;
-	const denoEnv = (
-		globalThis as {
-			readonly Deno?: { readonly env?: { toObject(): Record<string, string> } };
-		}
-	).Deno?.env;
-	if (!denoEnv) return {};
-	try {
-		return denoEnv.toObject();
-	} catch {
-		return {};
-	}
-}
-
-function readEnvString(env: EnvRecord, key: string): string | undefined {
-	const raw = env[key];
-	if (typeof raw !== "string") return undefined;
-	const trimmed = raw.trim();
-	return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function stripTrailingSlash(url: string): string {
-	return url.replace(/\/+$/, "");
-}
-
-export function toWebSocketUrl(httpOrigin: string, path = "/ws"): string {
-	const parsed = new URL(httpOrigin);
-	const protocolMap: Readonly<Record<string, string>> = {
+/** http(s)://host/base → ws(s)://host/base<path>: the WebSocket next to the API. */
+export function toWebSocketUrl(httpBase: string, path = "/ws"): string {
+	const parsed = new URL(httpBase);
+	const protocols: Readonly<Record<string, string>> = {
 		"https:": "wss:",
 		"http:": "ws:",
-		"wss:": "wss:",
-		"ws:": "ws:",
 	};
-	const mapped = protocolMap[parsed.protocol];
-	if (!mapped) {
+	const mapped = protocols[parsed.protocol];
+	if (!mapped)
 		throw new Error(
-			`Unsupported origin protocol for WebSocket: ${parsed.protocol}`,
+			`Unsupported API protocol for WebSocket: ${parsed.protocol}`,
 		);
-	}
 	parsed.protocol = mapped;
-	parsed.pathname = path.startsWith("/") ? path : `/${path}`;
+	parsed.pathname = `${stripTrailingSlash(parsed.pathname)}${path.startsWith("/") ? path : `/${path}`}`;
 	parsed.search = "";
 	parsed.hash = "";
-	return stripTrailingSlash(parsed.toString());
-}
-
-// The Vite mode decides the environment: `vite build` → prod, `vite dev` → dev.
-function parseEnvironment(
-	env: EnvRecord,
-	override?: GwaEnvironment,
-): GwaEnvironment {
-	if (override) return override;
-	return env.PROD === true ? "prod" : "dev";
-}
-
-function assertProductionSafeUrl(
-	label: string,
-	value: string,
-	allowedProtocols: readonly string[],
-): void {
-	const parsed = new URL(value);
-	if (!allowedProtocols.includes(parsed.protocol)) {
-		throw new Error(
-			`Production ${label} must use ${allowedProtocols.join(" or ")} (got "${value}")`,
-		);
-	}
-	if (LOOPBACK_HOSTS.has(parsed.hostname)) {
-		throw new Error(
-			`Production ${label} cannot target loopback host "${parsed.hostname}" ("${value}")`,
-		);
-	}
+	return parsed.toString();
 }
 
 export function resolveEndpoints(
 	overrides: EndpointOverrides = {},
-	env: EnvRecord = readRuntimeEnv(),
+	page: PageLocation | undefined = (globalThis as { location?: PageLocation })
+		.location,
 ): EndpointConfig {
-	const environment = parseEnvironment(env, overrides.environment);
-	const raw = overrides.apiOrigin ?? readEnvString(env, "VITE_GWA_API_ORIGIN");
-	if (raw === undefined) {
+	const raw =
+		overrides.apiBase ?? (page ? `${page.origin}${API_PATH}` : undefined);
+	if (raw === undefined)
 		throw new Error(
-			"Missing VITE_GWA_API_ORIGIN: build through config/app.config.ts, which reads deploy.toml",
+			`No page to take the API from: pass endpoints.apiBase (e.g. http://127.0.0.1:8080)`,
 		);
-	}
-	const apiOrigin = stripTrailingSlash(raw);
-	const config: EndpointConfig = {
-		environment,
-		apiOrigin,
-		wsUrl: toWebSocketUrl(apiOrigin, "/ws"),
-	};
-	if (environment === "prod") {
-		assertProductionSafeUrl("apiOrigin", config.apiOrigin, ["https:"]);
-		assertProductionSafeUrl("wsUrl", config.wsUrl, ["wss:"]);
-	}
-	return config;
+	if (!URL.canParse(raw))
+		throw new Error(`endpoints.apiBase must be an absolute URL (got "${raw}")`);
+	const url = new URL(raw);
+	if (!["http:", "https:"].includes(url.protocol) || url.search || url.hash)
+		throw new Error(
+			`endpoints.apiBase must be an http(s) URL without query or fragment (got "${raw}")`,
+		);
+	// An https page cannot call an http API: the browser blocks it as mixed content.
+	if (page?.protocol === "https:" && url.protocol !== "https:")
+		throw new Error(`An https page needs an https API (got "${raw}")`);
+	const apiBase = stripTrailingSlash(url.href);
+	return { apiBase, wsUrl: toWebSocketUrl(apiBase, "/ws") };
 }

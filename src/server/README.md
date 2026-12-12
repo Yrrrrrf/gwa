@@ -143,11 +143,14 @@ Retained volumes are separate from this session marker.
 
 ## Capabilities and extension points
 
-All four adapters share one registry/context. HTTP exposes authenticated `/api`
-and `/api/{service}/{operation}`, JSON-RPC uses `/rpc`, WebSocket uses `/ws` with
+All four adapters share one registry/context. HTTP exposes authenticated `/operations`
+and `/operations/{service}/{operation}`, JSON-RPC uses `/rpc`, WebSocket uses `/ws` with
 the existing first-frame authentication, and gRPC uses the canonical generic
 `gwa.system.Capabilities/Invoke` envelope. Public `/health` and `/ready` remain
-payload-free probes; artifacts require authentication.
+payload-free probes; artifacts require authentication. Browsers reach all of these
+under `/api/*` on the apps' own origin: the client gateway (`client/web/src/config/gateway.ts`,
+dev and production, from `client/web/src/deploy.toml`) removes the `/api` prefix, so no
+server route may start with `/api`.
 
 `notify.send`, `report.generate`, `system.enqueue` and `system.job` retain their
 existing contracts. File notifications are real spool files, not an email-delivery

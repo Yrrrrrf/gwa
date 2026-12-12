@@ -3,6 +3,13 @@
 TEST_RULES := '''
 [
   {
+    "packages": "src/config",
+    "pattern": "src/config/*.test.ts",
+    "engine": "deno",
+    "cwd": "{root}",
+    "command": ["deno", "test", "--allow-all", "--config", "src/deno.json", "{package}"]
+  },
+  {
     "packages": "src/sdk/*",
     "pattern": "src/sdk/**/src/entities/*.test.ts",
     "engine": "deno",

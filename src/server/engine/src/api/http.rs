@@ -66,13 +66,15 @@ async fn cors(State(context): State<Arc<Context>>, request: Request, next: Next)
     }
     response
 }
+// No route starts with /api: in front of the server, the client's gateway (dev and production)
+// owns /api/* and removes that prefix, so /api/operations reaches /operations here.
 pub fn router(context: Arc<Context>) -> Router {
     let limit = context.config.server.max_body_bytes;
     Router::new()
         .route("/health", get(|| async { Json(json!({"alive":true})) }))
         .route("/ready", get(ready))
-        .route("/api", get(list))
-        .route("/api/{service}/{operation}", post(invoke))
+        .route("/operations", get(list))
+        .route("/operations/{service}/{operation}", post(invoke))
         .route("/rpc", post(rpc))
         .route("/ws", get(super::websocket::upgrade))
         .route("/artifacts/{id}", get(artifact))
@@ -169,4 +171,83 @@ async fn artifact(
         bytes,
     )
         .into_response())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_util::sync::CancellationToken;
+
+    // The real router on a local socket, spoken to in plain HTTP/1.1: status line and body.
+    async fn request(
+        addr: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        token: bool,
+    ) -> (u16, String) {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let auth = if token {
+            "Authorization: Bearer test\r\n"
+        } else {
+            ""
+        };
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: test\r\n{auth}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        let status = reply[9..12].parse().unwrap();
+        (
+            status,
+            reply
+                .split("\r\n\r\n")
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn operations_live_outside_the_gateways_api_prefix() {
+        let config = crate::shared::config::fixture();
+        let registry = Arc::new(crate::service::registry(&config).unwrap());
+        let cancellation = CancellationToken::new();
+        let (queue, _runner) = crate::worker::runner::create(
+            1,
+            2,
+            registry.clone(),
+            Duration::from_secs(1),
+            cancellation.clone(),
+        );
+        let context = Arc::new(Context::new(
+            config,
+            registry,
+            queue,
+            cancellation,
+            "test".into(),
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router(context)).await.unwrap() });
+
+        assert_eq!(request(addr, "GET", "/health", false).await.0, 200);
+        assert_eq!(request(addr, "GET", "/operations", false).await.0, 401);
+        let (status, body) = request(addr, "GET", "/operations", true).await;
+        assert_eq!(status, 200);
+        assert!(body.contains("notify.send"), "{body}");
+        // /api/* is the gateway's (it strips the prefix before forwarding): nothing here answers under it.
+        for (method, path) in [
+            ("GET", "/api"),
+            ("POST", "/api/notify/send"),
+            ("GET", "/api/health"),
+        ] {
+            assert_eq!(
+                request(addr, method, path, true).await.0,
+                404,
+                "{method} {path}"
+            );
+        }
+    }
 }

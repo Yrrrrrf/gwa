@@ -1,27 +1,28 @@
-# deploy.toml: where GWA lives. The one source for every public origin.
-# Read by: the client build (config/deploy.ts), the server config
-# (src/server/scripts/_shared.just) and deploy. Production origins are https://<host>.<domain>:
-# change `domain` or a host to move it, then rebuild the client and restart the server.
+# deploy.toml: where GWA lives. The one source for every public address.
+# Read by: the client build and the gateway (config/deploy.ts, config/gateway.ts) and the server
+# config (src/server/scripts/_shared.just).
 # Not here: secrets and per-machine ports (src/server/.env), database settings (src/server/config).
+#
+# Everything is served from ONE origin, by path, in dev and in production alike:
+#   /           → the home app
+#   /<app>/     → every other app
+#   /api/*      → the server (the gateway removes /api: /api/health → <server>/health)
+# One origin means no CORS, apps share storage and cookies, and no app needs another's URL.
 
 domain = "yrrrrrf.dev"
+host = "gwa" # → https://gwa.yrrrrrf.dev: the one public address (server public_origin too)
 
-[api]
-host = "gwa-api" # → https://gwa-api.yrrrrrf.dev (server public_origin, client API in builds)
-# The API the client uses in `just run` (client only; the dev server uses its own address).
-# A full URL, not just a port, so dev can point anywhere:
-# - your local server: http://127.0.0.1:8080 (default)
-# - the live API: https://gwa-api.yrrrrrf.dev, to work on the client without running the server
-# - a phone on your network: http://<your LAN IP>:8080, with the server started with
-#   GWA_HOST=<your LAN IP> and the app served on the network (vite dev --host)
-# In dev the server's CORS allows any loopback or private-network (192.168.x.x, 10.x.x.x,
-# 172.16-31.x.x) origin, so dev apps need no entry.
-dev = "http://127.0.0.1:8080"
+# The apps (apps/<name>), each served at /<name>/; `home` is served at / instead.
+# The order is the order of the app buttons. Each app's logo is apps/<name>/src/lib/assets/<name>.svg.
+# "api" is reserved.
+home = "svelte"
+apps = ["svelte", "react", "vue"]
 
-# Deployed apps: apps/<name> → build/<name>/<version>/spa/ → https://<host>.<domain>.
-# Each one is allowed by the server's CORS in production. An app not listed stays local only.
-# `gwa new-app` adds its line.
-[apps]
-svelte = "gwa" # → https://gwa.yrrrrrf.dev
-react = "gwa-react"
-vue = "gwa-vue"
+# The gateway: the one origin in front of the apps and the server. `just run` (dev servers),
+# `just serve` (the builds: production; TLS comes from the tunnel in front, e.g. Cloudflare).
+# Per machine, GWA_GATEWAY_PORT and GWA_GATEWAY_API override these.
+[gateway]
+port = 5173
+# Where /api goes: your server (its GWA_HTTP_PORT, 8080 by default), or the live API
+# (https://gwa.yrrrrrf.dev/api) to work on the client without running the server.
+api = "http://127.0.0.1:8080"
