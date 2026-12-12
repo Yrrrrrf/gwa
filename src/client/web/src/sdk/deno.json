@@ -3,7 +3,7 @@
 	"version": "0.1.0",
 	"exports": "./mod.ts",
 	"imports": {
-		"svelte": "npm:svelte@5.56.10",
+		"svelte": "npm:svelte",
 		"@sveltejs/vite-plugin-svelte": "npm:@sveltejs/vite-plugin-svelte"
 	}
 }

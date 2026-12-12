@@ -5,7 +5,7 @@ ci: check test
 [doc('Deploy application stack')]
 [group('deploy')]
 deploy:
-    error make {msg: "Root deploy is currently blocked on the root docker-compose.yml rewrite. Please see docs/todo.md for details."}
+    error make {msg: "Root deploy is not built yet: the server deploys with src/server (just deploy there); serving the web build (build/<app>/<version>/spa/) is still to do. See docs/todo.md."}
 
 [doc('Publish full release')]
 [group('deploy')]
