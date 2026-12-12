@@ -13,7 +13,7 @@ pub struct Config {
 pub struct Server {
     pub http_bind: SocketAddr,
     pub grpc_bind: SocketAddr,
-    // Both come from client/web/src/deploy.toml (scripts/_shared.just writes them into the runtime file);
+    // Set by scripts/_shared.just in the runtime file: prod from client/web/src/deploy.toml, dev from the server's own address;
     // missing means invalid for public_origin, and "loopback only" for CORS in dev.
     #[serde(default)]
     pub public_origin: String,
@@ -56,6 +56,14 @@ pub struct Profile {
 
 fn is_loopback_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+}
+
+/// Dev origins: this machine, or a device on the local network (a phone at 192.168.x.x).
+fn is_dev_host(host: &str) -> bool {
+    is_loopback_host(host)
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_private())
 }
 
 fn validate_origin(raw: &str, prod: bool) -> Result<(), Fault> {
@@ -154,7 +162,7 @@ impl Config {
             && url.scheme() == "http"
             && url.path() == "/"
             && url.query().is_none()
-            && url.host_str().is_some_and(is_loopback_host)
+            && url.host_str().is_some_and(is_dev_host)
         {
             return true;
         }
@@ -185,6 +193,10 @@ mod tests {
         assert!(c.validate().is_ok());
         assert!(c.allows_origin("http://localhost:5173"));
         assert!(c.allows_origin("http://127.0.0.1:49152"));
+        assert!(c.allows_origin("http://192.168.1.20:5173"));
+        assert!(c.allows_origin("http://10.0.0.7:5173"));
+        assert!(!c.allows_origin("http://8.8.8.8:5173"));
+        assert!(!c.allows_origin("http://172.32.0.1:5173"));
         assert!(c.server.cors_origins.is_empty());
         assert!(!c.allows_origin("https://evil.example"));
         assert!(!c.allows_origin("tauri://localhost"));
@@ -211,7 +223,7 @@ pub fn fixture() -> Config {
         include_str!("../../../config/profiles/dev.toml")
     );
     let mut config: Config = toml::from_str(&text).unwrap();
-    // What scripts/_shared.just derives from client/web/src/deploy.toml for dev.
+    // What scripts/_shared.just sets for dev: the server's own address.
     config.server.public_origin = "http://127.0.0.1:8080".into();
     config
 }
@@ -234,6 +246,7 @@ mod production_tests {
         assert!(config.allows_origin("https://app.example.com"));
         assert!(!config.allows_origin("tauri://localhost"));
         assert!(!config.allows_origin("http://localhost:5173"));
+        assert!(!config.allows_origin("http://192.168.1.20:5173"));
         assert!(config.validate_token("").is_err());
         assert!(config.validate_token("too-short").is_err());
         assert!(

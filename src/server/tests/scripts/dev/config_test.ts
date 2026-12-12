@@ -79,11 +79,23 @@ Deno.test("configuration derives public origin and CORS from deploy.toml", async
     equal(server.public_origin, "https://shop-api.example.com");
     equal(server.cors_origins, ["https://shop.example.com", "https://shop-admin.example.com"]);
 
-    const dev = { GWA_PROJECT: "gwa-test-deploy", GWA_DEPLOY: deploy };
+    // Dev: the server's own address (not api.dev, which is only where the client looks), on loopback
+    // or a private network address; public hosts are still refused.
+    const dev = { GWA_PROJECT: "gwa-test-deploy", GWA_DEPLOY: deploy, GWA_HTTP_PORT: "8181" };
     assert((await just(dir, ["_environment", "dev"], dev)).success);
     const local = (await readRuntime(`${dir}/.state/gwa-test-deploy.json`)).server;
-    equal(local.public_origin, "http://127.0.0.1:9090");
+    equal(local.public_origin, "http://127.0.0.1:8181");
     equal(local.cors_origins, []);
+    const lan = { ...dev, GWA_HOST: "192.168.1.20" };
+    assert((await just(dir, ["_environment", "dev"], lan)).success);
+    equal(
+      (await readRuntime(`${dir}/.state/gwa-test-deploy.json`)).server.public_origin,
+      "http://192.168.1.20:8181",
+    );
+    assert(!(await just(dir, ["_environment", "dev"], { ...dev, GWA_HOST: "8.8.8.8" })).success);
+    assert(
+      !(await just(dir, ["_environment", "prod"], { ...prod, GWA_HOST: "192.168.1.20" })).success,
+    );
 
     await Deno.writeTextFile(
       deploy,

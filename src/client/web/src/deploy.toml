@@ -8,10 +8,14 @@ domain = "yrrrrrf.dev"
 
 [api]
 host = "gwa-api" # → https://gwa-api.yrrrrrf.dev (server public_origin, client API in builds)
-# The API the client uses in `just run`. A full URL, not just a port, so dev can point anywhere:
-# your server (127.0.0.1), a phone on your network (http://192.168.x.x:8080), or the live API
-# (https://gwa-api.yrrrrrf.dev) to work on the client without running the server.
-# The server's CORS always allows any loopback port in dev, so dev apps need no entry.
+# The API the client uses in `just run` (client only; the dev server uses its own address).
+# A full URL, not just a port, so dev can point anywhere:
+# - your local server: http://127.0.0.1:8080 (default)
+# - the live API: https://gwa-api.yrrrrrf.dev, to work on the client without running the server
+# - a phone on your network: http://<your LAN IP>:8080, with the server started with
+#   GWA_HOST=<your LAN IP> and the app served on the network (vite dev --host)
+# In dev the server's CORS allows any loopback or private-network (192.168.x.x, 10.x.x.x,
+# 172.16-31.x.x) origin, so dev apps need no entry.
 dev = "http://127.0.0.1:8080"
 
 # Deployed apps: apps/<name> → build/<name>/<version>/spa/ → https://<host>.<domain>.

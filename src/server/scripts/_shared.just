@@ -35,11 +35,12 @@ _environment profile="dev":
         mut cfg = {}
         for file in [server database services toolchains] { $cfg = ($cfg | merge deep (open ($"config/($file).toml"))) }
         $cfg = ($cfg | merge deep (open ($"config/profiles/($profile).toml")))
-        # Public origins come only from client/web/src/deploy.toml (GWA_DEPLOY points tests at another file):
-        # prod → https://<host>.<domain> for the API and every app; dev → api.dev, and CORS stays
-        # empty because the engine already allows any loopback origin in dev.
+        # Production origins come only from client/web/src/deploy.toml (GWA_DEPLOY points tests at another
+        # file): https://<host>.<domain> for the API and every app. In dev the server's own address is its
+        # public_origin (set below, once host and port are known; api.dev is only where the client looks),
+        # and CORS stays empty: the engine allows loopback and private-network origins in dev.
         let deploy = (open ($env.GWA_DEPLOY? | default ../client/web/src/deploy.toml))
-        let public_origin = if $profile == prod { $"https://($deploy.api.host).($deploy.domain)" } else { $deploy.api.dev }
+        let public_origin = if $profile == prod { $"https://($deploy.api.host).($deploy.domain)" } else { "http://127.0.0.1" }
         let cors_origins = if $profile == prod { $deploy.apps | values | each {|host| $"https://($host).($deploy.domain)" } } else { [] }
         if $profile == prod and ($cors_origins | is-empty) { error make {msg: "deploy.toml lists no apps for production CORS"} }
         $cfg = ($cfg | upsert server.public_origin $public_origin | upsert server.cors_origins $cors_origins)
@@ -57,12 +58,15 @@ _environment profile="dev":
         }
         if $token =~ '[\r\n]' or $password =~ '[\r\n]' { error make {msg: "credentials cannot contain newlines"} }
         let host = ($env.GWA_HOST? | default $cfg.network.host)
-        if $host not-in [127.0.0.1 localhost] { error make {msg: "published ports must remain loopback"} }
+        # Dev may also publish on a private network address (GWA_HOST=192.168.x.x) so a phone on the LAN can reach it.
+        let private = ($host =~ '^(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$')
+        if $host not-in [127.0.0.1 localhost] and not ($profile == dev and $private) { error make {msg: "published ports must remain loopback (dev also accepts a private network address)"} }
         let dbport = ($env.GWA_DB_PORT? | default ($cfg.database.bind | split row ':' | last) | into int)
         let httpport = ($env.GWA_HTTP_PORT? | default ($cfg.server.http_bind | split row ':' | last) | into int)
         let grpcport = ($env.GWA_GRPC_PORT? | default ($cfg.server.grpc_bind | split row ':' | last) | into int)
         let ports = [$dbport $httpport $grpcport]
         if ($ports | any {|p| $p < 1 or $p > 65535 }) or ($ports | uniq | length) != 3 { error make {msg: "ports must be distinct and within 1..65535"} }
+        if $profile == dev { $cfg = ($cfg | upsert server.public_origin $"http://($host):($httpport)") }
         if $cfg.database.readiness_timeout_seconds <= 0 or $cfg.database.readiness_delay_ms <= 0 { error make {msg: "readiness limits must be positive"} }
         if $cfg.profile.data_policy not-in [upgrade reset] { error make {msg: "unknown data policy"} }
         let ns = ($env.GWA_DB_NS? | default $cfg.database.namespace)
