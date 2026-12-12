@@ -4,7 +4,8 @@ use axum::{
         State,
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
-    response::Response,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
@@ -13,7 +14,19 @@ use std::{sync::Arc, time::Duration};
 struct Auth {
     auth: String,
 }
-pub async fn upgrade(State(context): State<Arc<Context>>, upgrade: WebSocketUpgrade) -> Response {
+pub async fn upgrade(
+    State(context): State<Arc<Context>>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if let Some(origin) = headers.get(header::ORIGIN)
+        && origin
+            .to_str()
+            .ok()
+            .is_none_or(|value| !context.config.allows_origin(value))
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let max = context.config.server.max_body_bytes;
     upgrade
         .max_message_size(max)

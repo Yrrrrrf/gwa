@@ -38,4 +38,24 @@ Deno.test("HTTP registry dispatch, faults, body limit and artifact access", asyn
   });
   equal(invalid.status, 400);
   await invalid.body?.cancel();
+  const preflightAllowed = await fetch(`${base()}/api/notify/send`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "http://localhost:5173",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "authorization, content-type",
+    },
+  });
+  equal(preflightAllowed.status, 204);
+  equal(preflightAllowed.headers.get("access-control-allow-origin"), "http://localhost:5173");
+  await preflightAllowed.body?.cancel();
+  const preflightBlocked = await fetch(`${base()}/api/notify/send`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://evil.example",
+      "Access-Control-Request-Method": "POST",
+    },
+  });
+  equal(preflightBlocked.status, 403);
+  await preflightBlocked.body?.cancel();
 });

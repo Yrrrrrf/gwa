@@ -2,8 +2,9 @@ use crate::shared::{context::Context, error::Fault};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderMap, StatusCode, header},
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -15,6 +16,55 @@ fn authorize(context: &Context, headers: &HeaderMap) -> Result<(), Fault> {
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()),
     )
+}
+async fn cors(State(context): State<Arc<Context>>, request: Request, next: Next) -> Response {
+    let allowed_origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .filter(|origin| context.config.allows_origin(origin))
+        .and_then(|origin| HeaderValue::from_str(origin).ok());
+
+    let is_preflight = request.method() == Method::OPTIONS
+        && request
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
+
+    if is_preflight {
+        let Some(origin) = allowed_origin else {
+            return StatusCode::FORBIDDEN.into_response();
+        };
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("authorization, content-type"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+        headers.insert(
+            header::VARY,
+            HeaderValue::from_static(
+                "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+            ),
+        );
+        return response;
+    }
+
+    let mut response = next.run(request).await;
+    if let Some(origin) = allowed_origin {
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    response
 }
 pub fn router(context: Arc<Context>) -> Router {
     let limit = context.config.server.max_body_bytes;
@@ -28,6 +78,7 @@ pub fn router(context: Arc<Context>) -> Router {
         .route("/artifacts/{id}", get(artifact))
         .layer(DefaultBodyLimit::max(limit))
         .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(middleware::from_fn_with_state(context.clone(), cors))
         .with_state(context)
 }
 async fn ready(State(context): State<Arc<Context>>) -> impl IntoResponse {

@@ -5,3 +5,13 @@ data_policy = "upgrade"
 seed = ""
 log_format = "json"
 restart_policy = "unless-stopped"
+
+[server]
+public_origin = "https://gwa-api.yrrrrrf.dev"
+cors_origins = [
+  "https://gwa.yrrrrrf.dev",
+  "https://gwa-vision.yrrrrrf.dev",
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+]

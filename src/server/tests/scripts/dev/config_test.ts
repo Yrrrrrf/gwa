@@ -57,6 +57,20 @@ Deno.test("configuration rejects port collisions, unsafe projects and implicit p
         GWA_PROJECT: "gwa-prod",
         GWA_API_TOKEN: "explicit-test-production-token-123",
         GWA_DB_PASSWORD: "explicit-test-production-password-123",
+        GWA_PUBLIC_ORIGIN: "https://openhaus-api.yrrrrrf.dev",
+        GWA_CORS_ORIGINS:
+          "https://openhaus.yrrrrrf.dev,https://openhaus-vision.yrrrrrf.dev,tauri://localhost",
+      })).success,
+    );
+    const prodConfig = await Deno.readTextFile(`${dir}/.state/gwa-prod.toml`);
+    assert(prodConfig.includes("https://openhaus-api.yrrrrrf.dev"));
+    assert(prodConfig.includes("https://openhaus-vision.yrrrrrf.dev"));
+    assert(
+      !(await just(dir, ["_environment", "prod"], {
+        GWA_PROJECT: "gwa-prod",
+        GWA_API_TOKEN: "explicit-test-production-token-123",
+        GWA_DB_PASSWORD: "explicit-test-production-password-123",
+        GWA_PUBLIC_ORIGIN: "http://openhaus-api.yrrrrrf.dev",
       })).success,
     );
   } finally {

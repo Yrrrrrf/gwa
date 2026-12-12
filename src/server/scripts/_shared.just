@@ -35,6 +35,16 @@ _environment profile="dev":
         mut cfg = {}
         for file in [server database services toolchains] { $cfg = ($cfg | merge deep (open ($"config/($file).toml"))) }
         $cfg = ($cfg | merge deep (open ($"config/profiles/($profile).toml")))
+        let public_origin = ($env.GWA_PUBLIC_ORIGIN? | default $cfg.server.public_origin | str trim)
+        let cors_origins = if (($env.GWA_CORS_ORIGINS? | default "" | str trim) | is-not-empty) {
+            $env.GWA_CORS_ORIGINS | split row ',' | each {|o| $o | str trim } | where {|o| $o | is-not-empty }
+        } else {
+            $cfg.server.cors_origins
+        }
+        $cfg = ($cfg | upsert server.public_origin $public_origin | upsert server.cors_origins $cors_origins)
+        if $profile == prod and (not ($public_origin | str starts-with 'https://') or ($public_origin =~ '^https://(localhost|127\.0\.0\.1)(:|/|$)')) {
+            error make {msg: "production requires a non-loopback HTTPS public_origin"}
+        }
         mut token = ($env | get -o $cfg.auth.token_env | default "")
         mut password = ($env | get -o $cfg.database.password_env | default "")
         if $profile == dev {
@@ -76,6 +86,7 @@ _environment profile="dev":
             GWA_GRPC_INTERNAL_PORT: ($cfg.server.grpc_bind | split row ':' | last),
             GWA_DB_PORT: ($dbport | into string), GWA_HTTP_PORT: ($httpport | into string), GWA_GRPC_PORT: ($grpcport | into string),
             GWA_HOST: $host, GWA_DB_URL: $"http://($host):($dbport)", GWA_HTTP_URL: $"http://($host):($httpport)", GWA_GRPC_ADDR: $"($host):($grpcport)",
+            GWA_PUBLIC_ORIGIN: $cfg.server.public_origin,
             GWA_RESTART_POLICY: $cfg.profile.restart_policy,
             GWA_NETWORK: $"($project)-network", GWA_DB_VOLUME: $"($project)-database", GWA_ARTIFACT_VOLUME: $"($project)-artifacts", GWA_CONFIG: $runtime
         }
