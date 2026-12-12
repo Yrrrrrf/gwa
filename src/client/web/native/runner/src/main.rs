@@ -111,6 +111,7 @@ fn dry_run(action: &str, app: &App, targets: &[Target]) -> Result<()> {
             "app": app.slug,
             "project": app.project,
             "outputDirectory": app.output,
+            "frontendOutput": app.dist,
             "cargoTargetDirectory": app.cache,
             "config": app.config()?,
         }))?
@@ -224,11 +225,7 @@ fn run(action: Action) -> Result<()> {
     match action {
         Action::List => {
             for (name, (_, entry)) in project::registry(&root)? {
-                println!(
-                    "{name}\t{}\t{}",
-                    entry.identifier,
-                    entry.frontend_dist.display()
-                );
+                println!("{name}\t{}\tbuild/{name}/", entry.identifier);
             }
         }
         Action::Fmt => format(&root)?,

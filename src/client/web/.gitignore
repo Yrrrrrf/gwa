@@ -13,7 +13,7 @@ node_modules
 translations
 
 # generated
-# release outputs: build/<app>/<version>.<kind> (see config/app.config.ts outputDir)
+# release outputs: build/<app>/<version>/<app>.<kind> (see config/app.config.ts outputDir)
 /build/
 temp
 build

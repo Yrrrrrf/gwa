@@ -7,6 +7,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use clap::ValueEnum;
+use serde_json::json;
 use tempfile::Builder;
 
 use crate::{
@@ -193,7 +194,17 @@ pub fn build(
     debug: bool,
     export: ExportMethod,
 ) -> Result<Artifact> {
+    // Desktop: the bare executable on Windows; a .dmg / .AppImage bundle on macOS / Linux.
+    let bundle = (target == Target::Desktop)
+        .then_some(Kind::DESKTOP.bundle())
+        .flatten();
+    let config = match bundle {
+        Some(format) => json!({"build": {"beforeBuildCommand": null}, "bundle": {"active": true, "targets": [format]}}),
+        None => json!({"build": {"beforeBuildCommand": null}}),
+    }
+    .to_string();
     let mut args = match target {
+        Target::Desktop if bundle.is_some() => vec!["build"],
         Target::Desktop => vec!["build", "--no-bundle"],
         Target::Android => vec!["android", "build", "--apk", "--target", arch.names().0],
         Target::Ios => {
@@ -221,8 +232,15 @@ pub fn build(
     if debug {
         args.push("--debug");
     }
-    args.extend(["--config", r#"{"build":{"beforeBuildCommand":null}}"#]);
+    args.extend(["--config", &config]);
     let profile = if debug { "debug" } else { "release" };
+    if let Some(format) = bundle {
+        // Start from an empty bundle folder, so exactly one fresh .dmg / .AppImage is found.
+        let folder = app.cache.join(profile).join("bundle").join(format);
+        if folder.try_exists()? {
+            fs::remove_dir_all(folder)?;
+        }
+    }
     let previous_ipa = if target == Target::Ios {
         built_artifact(app, target, profile)
             .ok()
@@ -251,9 +269,21 @@ pub fn build(
 pub fn built_artifact(app: &App, target: Target, profile: &str) -> Result<Artifact> {
     Ok(match target {
         Target::Desktop => {
-            let path = app.cache.join(profile).join(app.executable_name());
-            ensure!(path.is_file(), "Expected executable {}", path.display());
-            (Kind::Desktop, path)
+            let kind = Kind::DESKTOP;
+            let path = match kind.bundle() {
+                Some(format) => files::one_artifact(
+                    &app.cache.join(profile).join("bundle").join(format),
+                    kind.extension(),
+                )?,
+                None => app.cache.join(profile).join(app.executable_name()),
+            };
+            ensure!(
+                path.is_file(),
+                "Expected {} build {}",
+                kind.label(),
+                path.display()
+            );
+            (kind, path)
         }
         Target::Android => (
             Kind::Android,

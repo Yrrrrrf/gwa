@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use tempfile::TempDir;
 
 use crate::{
@@ -40,22 +40,24 @@ fn fixture() -> Result<(TempDir, App)> {
 }
 
 #[test]
-fn app_local_settings_preserve_aliases_and_validate_identity() -> Result<()> {
+fn app_name_comes_from_deno_json_and_identity_is_validated() -> Result<()> {
     let (root, _) = fixture()?;
     let path = root.path();
+    // The deno.json name decides the app (and build/<app>/), as in config/app.config.ts.
     write(
         path,
         "apps/svelte/deno.json",
-        r#"{"version":"1.0.0","native":{"slug":"vision","identifier":"dev.yrrrrrf.gwa.vision","productName":"GWA Svelte","frontendDist":"dist"}}"#,
+        r#"{"name":"@apps/vision","version":"1.0.0","native":{"identifier":"dev.yrrrrrf.gwa.vision","productName":"GWA Svelte"}}"#,
     )?;
     let app = App::open(dunce::canonicalize(path)?, "vision".into())?;
     assert!(app.directory.ends_with("apps/svelte"));
-    assert!(app.dist.ends_with("svelte/dist"));
+    assert!(app.output.ends_with("build/vision/1.0.0"));
+    assert!(app.dist.ends_with("build/vision/1.0.0/vision.spa"));
 
     write(
         path,
         "apps/svelte/deno.json",
-        r#"{"version":"1.0.0","native":{"slug":"vision","identifier":"dev.yrrrrrf.gwa.minimal","frontendDist":"dist"}}"#,
+        r#"{"name":"@apps/vision","version":"1.0.0","native":{"identifier":"dev.yrrrrrf.gwa.minimal"}}"#,
     )?;
     assert!(
         project::registry(path)
@@ -63,18 +65,31 @@ fn app_local_settings_preserve_aliases_and_validate_identity() -> Result<()> {
             .to_string()
             .contains("Duplicate")
     );
-    write(
-        path,
-        "apps/svelte/deno.json",
-        r#"{"version":"1.0.0","native":{"slug":"vision","identifier":"dev.yrrrrrf.gwa.vision","frontendDist":"../../dist"}}"#,
-    )?;
-    assert!(
-        App::open(dunce::canonicalize(path)?, "vision".into())
-            .unwrap_err()
-            .to_string()
-            .contains("stay inside")
-    );
+    // The output path has one source (outputDir), so the old per-app options are refused.
+    for removed in [r#""slug":"x""#, r#""frontendDist":"dist""#] {
+        write(
+            path,
+            "apps/svelte/deno.json",
+            &format!(r#"{{"version":"1.0.0","native":{{{removed}}}}}"#),
+        )?;
+        assert!(
+            project::registry(path).is_err(),
+            "{removed} must be rejected"
+        );
+    }
     Ok(())
+}
+
+#[test]
+fn release_layout_matches_the_web_config() {
+    // build/<app>/<version>/<app>.<kind> is written by Vite (config/app.config.ts `outputDir`) and
+    // read and extended here (App::artifact). Change both together.
+    let web = include_str!("../../../config/app.config.ts");
+    assert!(
+        web.contains("const name = app.name.split(\"/\").pop();")
+            && web.contains("`../../build/${name}/${app.version}/${name}.${kind}`"),
+        "config/app.config.ts outputDir changed: update App::artifact and this test"
+    );
 }
 
 #[test]
@@ -193,32 +208,23 @@ fn project_lock_rejects_concurrent_writers_and_recovers_on_drop() -> Result<()> 
     let _lock = files::lock(root.path())?;
     Ok(())
 }
-
 #[test]
-fn frontend_failure_preserves_previous_published_output() -> Result<()> {
+fn frontend_must_land_where_the_web_config_puts_it() -> Result<()> {
     let (_root, app) = fixture()?;
-    write(&app.output, "spa/index.html", "previous")?;
-    let result = files::prepare_frontend(
-        &app,
-        Some(|| {
-            write(&app.dist, "index.html", "partial")?;
-            bail!("frontend failed");
-        }),
-    );
-    assert!(result.is_err());
-    assert_eq!(
-        fs::read_to_string(app.output.join("spa/index.html"))?,
-        "previous"
-    );
-    assert!(!app.output.join("index.html").exists());
+    let wrong = app.directory.join("dist");
+    let result = files::prepare_frontend(&app, Some(|| write(&wrong, "index.html", "elsewhere")));
+    assert!(result.unwrap_err().to_string().contains("outputDir"));
     Ok(())
 }
 
 #[test]
 fn successful_frontend_snapshot_and_single_target_publication() -> Result<()> {
     let (_root, app) = fixture()?;
-    write(&app.output, "spa/index.html", "previous")?;
-    write(&app.output, "gwa-minimal-0.2.0.apk", "android")?;
+    // Another version lives in its own folder: build/minimal/0.3.1/.
+    let older = app.output.parent().unwrap().join("0.3.1");
+    write(&older, "minimal.apk", "older version")?;
+    let apk = app.artifact(files::Kind::Android);
+    write(&app.output, "minimal.apk", "android")?;
     write(&app.frontend, "old.js", "obsolete")?;
     files::prepare_frontend(&app, Some(|| write(&app.dist, "index.html", "new")))?;
     let snapshot = app.frontend.join("index.html");
@@ -229,18 +235,25 @@ fn successful_frontend_snapshot_and_single_target_publication() -> Result<()> {
 
     let binary = app.project.join("candidate");
     write(&app.project, "candidate", "executable")?;
-    files::publish(&app, &[(files::Kind::Desktop, binary)])?;
+    let desktop = files::Kind::DESKTOP;
+    let published = files::publish(&app, &[(desktop, binary)])?;
     assert_eq!(
-        fs::read_to_string(app.output.join("spa/index.html"))?,
-        "new"
+        published.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(),
+        [files::Kind::Spa, desktop, files::Kind::Android]
     );
+    // build/<app>/<version>/<app>.<kind>
+    assert!(app.dist.ends_with("build/minimal/0.3.2/minimal.spa"));
+    assert!(app.artifact(desktop).ends_with(format!(
+        "build/minimal/0.3.2/minimal.{}",
+        desktop.extension()
+    )));
+    assert_eq!(fs::read_to_string(app.dist.join("index.html"))?, "new");
+    assert_eq!(fs::read_to_string(app.artifact(desktop))?, "executable");
+    assert_eq!(fs::read_to_string(&apk)?, "android");
+    assert_eq!(fs::read_dir(&app.output)?.count(), 3);
     assert_eq!(
-        fs::read_to_string(app.output.join(app.executable_name()))?,
-        "executable"
-    );
-    assert_eq!(
-        fs::read_to_string(app.output.join("gwa-minimal-0.2.0.apk"))?,
-        "android"
+        fs::read_to_string(older.join("minimal.apk"))?,
+        "older version"
     );
     Ok(())
 }

@@ -55,8 +55,9 @@ impl Fixture {
             r#"#!/bin/sh
 set -eu
 echo frontend >> "$GWA_TEST_TRACE"
-mkdir -p build
-printf '<p>from frontend</p>' > build/index.html
+# like vite build with config/app.config.ts outputDir
+mkdir -p ../../build/minimal/0.0.1/minimal.spa
+printf '<p>from frontend</p>' > ../../build/minimal/0.0.1/minimal.spa/index.html
 "#,
         )?;
         fixture.tool(
@@ -78,7 +79,12 @@ case "$*" in
   "tauri build "*)
     mkdir -p "$CARGO_TARGET_DIR/release"
     printf binary > "$CARGO_TARGET_DIR/release/gwa-minimal"
-    chmod +x "$CARGO_TARGET_DIR/release/gwa-minimal";;
+    chmod +x "$CARGO_TARGET_DIR/release/gwa-minimal"
+    # macOS / Linux desktop bundles (requested via --config bundle.targets)
+    for b in dmg:dmg appimage:AppImage; do
+      mkdir -p "$CARGO_TARGET_DIR/release/bundle/${b%%:*}"
+      printf binary > "$CARGO_TARGET_DIR/release/bundle/${b%%:*}/GWA Minimal_0.0.1_x.${b#*:}"
+    done;;
   "tauri android build "*)
     [ "${GWA_TEST_FAIL_ANDROID:-0}" != 1 ] || exit 37
     [ "$(cat src-tauri/icons/icon.png)" = brand ]
@@ -94,8 +100,8 @@ esac
             r#"#!/bin/sh
 set -eu
 echo cycle >> "$GWA_TEST_TRACE"
-mkdir -p apps/minimal/build
-printf '<p>from cycle</p>' > apps/minimal/build/index.html
+mkdir -p build/minimal/0.0.1/minimal.spa
+printf '<p>from cycle</p>' > build/minimal/0.0.1/minimal.spa/index.html
 "#,
         )?;
         Ok(fixture)
@@ -127,6 +133,13 @@ printf '<p>from cycle</p>' > apps/minimal/build/index.html
     }
 }
 
+/// The desktop file this machine publishes (Windows has no unix tests).
+const DESKTOP: &str = if cfg!(target_os = "macos") {
+    "minimal.dmg"
+} else {
+    "minimal.AppImage"
+};
+
 #[test]
 fn one_frontend_and_icon_generation_feed_both_targets() -> Result<()> {
     let fixture = Fixture::new()?;
@@ -141,31 +154,29 @@ fn one_frontend_and_icon_generation_feed_both_targets() -> Result<()> {
     assert_eq!(trace.matches("tauri icon ").count(), 1);
     assert!(trace.find("tauri android init").unwrap() < trace.find("tauri icon").unwrap());
     assert!(trace.find("tauri icon").unwrap() < trace.find("tauri android build").unwrap());
-    let output = fixture.root.join("apps/minimal/build");
-    assert!(output.join("spa/index.html").is_file());
-    assert_ne!(
-        fs::metadata(output.join("gwa-minimal"))?
-            .permissions()
-            .mode()
-            & 0o111,
-        0
-    );
-    assert_eq!(fs::read_to_string(output.join("gwa-minimal"))?, "binary");
-    assert_eq!(
-        fs::read_to_string(output.join("gwa-minimal-0.0.1.apk"))?,
-        "apk"
-    );
+    assert!(trace.contains(r#""bundle":{"active":true"#));
+    // build/<app>/<version>/<app>.<kind>: nothing else.
+    let output = fixture.root.join("build/minimal/0.0.1");
+    let mut names: Vec<_> = fs::read_dir(&output)?
+        .map(|entry| entry.map(|e| e.file_name().into_string().unwrap()))
+        .collect::<Result<_, _>>()?;
+    names.sort();
+    let mut expected = vec!["minimal.apk", "minimal.spa", DESKTOP];
+    expected.sort();
+    assert_eq!(names, expected);
+    assert!(output.join("minimal.spa/index.html").is_file());
+    assert_eq!(fs::read_to_string(output.join(DESKTOP))?, "binary");
+    assert_eq!(fs::read_to_string(output.join("minimal.apk"))?, "apk");
     Ok(())
 }
 
 #[test]
 fn failed_second_target_keeps_old_release_and_child_status() -> Result<()> {
     let fixture = Fixture::new()?;
-    let output = fixture.root.join("apps/minimal/build");
-    fs::create_dir_all(output.join("spa"))?;
-    fs::write(output.join("spa/index.html"), "previous spa")?;
-    fs::write(output.join("gwa-minimal"), "previous desktop")?;
-    fs::write(output.join("gwa-minimal-0.0.1.apk"), "previous apk")?;
+    let output = fixture.root.join("build/minimal/0.0.1");
+    fs::create_dir_all(&output)?;
+    fs::write(output.join(DESKTOP), "previous desktop")?;
+    fs::write(output.join("minimal.apk"), "previous apk")?;
     let result = fixture.run("build", true)?;
     assert_eq!(
         result.status.code(),
@@ -173,16 +184,13 @@ fn failed_second_target_keeps_old_release_and_child_status() -> Result<()> {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+    // Native files are published only once every target built.
     assert_eq!(
-        fs::read_to_string(output.join("spa/index.html"))?,
-        "previous spa"
-    );
-    assert_eq!(
-        fs::read_to_string(output.join("gwa-minimal"))?,
+        fs::read_to_string(output.join(DESKTOP))?,
         "previous desktop"
     );
     assert_eq!(
-        fs::read_to_string(output.join("gwa-minimal-0.0.1.apk"))?,
+        fs::read_to_string(output.join("minimal.apk"))?,
         "previous apk"
     );
     Ok(())
@@ -201,7 +209,11 @@ fn cycle_uses_the_existing_web_pipeline_output() -> Result<()> {
     assert_eq!(trace.lines().filter(|line| *line == "cycle").count(), 1);
     assert!(!trace.lines().any(|line| line == "frontend"));
     assert_eq!(
-        fs::read_to_string(fixture.root.join("apps/minimal/build/spa/index.html"))?,
+        fs::read_to_string(
+            fixture
+                .root
+                .join("build/minimal/0.0.1/minimal.spa/index.html")
+        )?,
         "<p>from cycle</p>"
     );
     Ok(())

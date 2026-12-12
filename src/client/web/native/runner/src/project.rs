@@ -4,21 +4,19 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use toml_edit::{Array, DocumentMut, value};
 
-use crate::files::write_changed;
+use crate::files::{Kind, write_changed};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RawEntry {
     identifier: Option<String>,
-    frontend_dist: Option<PathBuf>,
     product_name: Option<String>,
-    slug: Option<String>,
     icon: Option<PathBuf>,
     port: Option<u16>,
     tauri: Option<Value>,
@@ -27,7 +25,6 @@ struct RawEntry {
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub identifier: String,
-    pub frontend_dist: PathBuf,
     pub product_name: Option<String>,
     pub icon: Option<PathBuf>,
     pub port: Option<u16>,
@@ -36,6 +33,8 @@ pub struct Entry {
 
 #[derive(Debug, Deserialize)]
 struct Metadata {
+    // "@apps/react" → "react": the same name config/app.config.ts uses for build/<app>/.
+    name: Option<String>,
     version: semver::Version,
     #[serde(default)]
     authors: Vec<String>,
@@ -148,7 +147,11 @@ pub fn registry(root: &Path) -> Result<BTreeMap<String, (PathBuf, Entry)>> {
         }
         let metadata: Metadata = read_json(&manifest)?;
         let raw = metadata.native.unwrap_or_default();
-        let slug = raw.slug.unwrap_or_else(|| name.clone());
+        let slug = metadata
+            .name
+            .as_deref()
+            .and_then(|name| name.rsplit('/').next())
+            .map_or_else(|| name.clone(), str::to_owned);
         ensure!(valid_slug(&slug), "Invalid native app name {slug}");
         ensure!(
             raw.product_name
@@ -160,7 +163,6 @@ pub fn registry(root: &Path) -> Result<BTreeMap<String, (PathBuf, Entry)>> {
             identifier: raw
                 .identifier
                 .unwrap_or_else(|| format!("dev.yrrrrrf.gwa.{}", slug.replace('-', "_"))),
-            frontend_dist: raw.frontend_dist.unwrap_or_else(|| "build".into()),
             product_name: Some(
                 raw.product_name
                     .unwrap_or_else(|| default_product_name(&slug)),
@@ -260,9 +262,14 @@ impl App {
         let (directory, entry) = registry(&root)?
             .remove(&slug)
             .with_context(|| format!("Unknown native app {slug}. Run list to see enabled apps"))?;
-        let metadata = read_json(&directory.join("deno.json"))?;
-        let dist = relative_to(&directory, &entry.frontend_dist, "Frontend output")?;
-        let output = directory.join("build");
+        let metadata: Metadata = read_json(&directory.join("deno.json"))?;
+        // Release layout, shared with config/app.config.ts `outputDir`:
+        // build/<app>/<version>/<app>.<kind>, one folder per version.
+        let output = root
+            .join("build")
+            .join(&slug)
+            .join(metadata.version.to_string());
+        let dist = output.join(format!("{slug}.{}", Kind::Spa.extension()));
         let project = root.join("native/projects").join(&slug);
         let host = project.join("src-tauri");
         let frontend = project.join("frontend");
@@ -286,6 +293,12 @@ impl App {
         &self.metadata.version
     }
 
+    /// Where `kind` is published: build/<app>/<version>/<app>.<extension>.
+    pub fn artifact(&self, kind: Kind) -> PathBuf {
+        self.output
+            .join(format!("{}.{}", self.slug, kind.extension()))
+    }
+
     pub fn has_task(&self, name: &str) -> bool {
         self.metadata.tasks.contains_key(name)
     }
@@ -307,21 +320,14 @@ impl App {
         let path = if let Some(icon) = &self.entry.icon {
             relative_to(&native, icon, "Native icon")?
         } else {
-            let folder_name = self
-                .directory
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or(&self.slug);
             [
                 self.directory.join("icon.png"),
                 self.directory.join("icon.svg"),
                 native.join("icons").join(format!("{}.png", self.slug)),
                 native.join("icons").join(format!("{}.svg", self.slug)),
+                // The app's own logo (also its favicon): src/lib/assets/<app>.svg.
                 self.directory
                     .join(format!("src/lib/assets/{}.svg", self.slug)),
-                self.directory
-                    .join(format!("src/lib/assets/{folder_name}.svg")),
-                self.directory.join("src/lib/assets/svelte.svg"),
                 native.join("host/icons/icon.png"),
             ]
             .into_iter()
@@ -488,16 +494,9 @@ impl App {
     pub fn verify_dist(&self) -> Result<()> {
         ensure!(
             self.dist.join("index.html").is_file(),
-            "Frontend build must produce {}",
+            "Frontend build must produce {} (see outputDir in config/app.config.ts)",
             self.dist.join("index.html").display()
         );
-        let dist = dunce::canonicalize(&self.dist)?;
-        if dist == self.directory || !dist.starts_with(&self.directory) {
-            bail!(
-                "Frontend output must stay inside {}",
-                self.directory.display()
-            );
-        }
         Ok(())
     }
 }

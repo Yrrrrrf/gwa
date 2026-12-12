@@ -62,8 +62,9 @@ fn remove(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn copy_tree(from: &Path, to: &Path, sync: bool) -> Result<()> {
-    if sync && to.try_exists()? && !fs::symlink_metadata(to)?.is_dir() {
+/// Mirrors `from` into `to`: same files, nothing extra.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    if to.try_exists()? && !fs::symlink_metadata(to)?.is_dir() {
         remove(to)?;
     }
     fs::create_dir_all(to)?;
@@ -76,18 +77,14 @@ fn copy_tree(from: &Path, to: &Path, sync: bool) -> Result<()> {
         let destination = to.join(&name);
         names.insert(name);
         if kind.is_dir() {
-            copy_tree(&source, &destination, sync)?;
+            copy_tree(&source, &destination)?;
         } else if kind.is_file() {
-            if sync {
-                if let Ok(meta) = fs::symlink_metadata(&destination)
-                    && !meta.is_file()
-                {
-                    remove(&destination)?;
-                }
-                write_changed(&destination, &fs::read(&source)?)?;
-            } else {
-                fs::copy(source, destination)?;
+            if let Ok(meta) = fs::symlink_metadata(&destination)
+                && !meta.is_file()
+            {
+                remove(&destination)?;
             }
+            write_changed(&destination, &fs::read(&source)?)?;
         } else {
             bail!(
                 "Static output contains an unsupported entry: {}",
@@ -95,152 +92,113 @@ fn copy_tree(from: &Path, to: &Path, sync: bool) -> Result<()> {
             );
         }
     }
-    if sync {
-        for entry in fs::read_dir(to)? {
-            let entry = entry?;
-            if !names.contains(&entry.file_name()) {
-                remove(&entry.path())?;
-            }
+    for entry in fs::read_dir(to)? {
+        let entry = entry?;
+        if !names.contains(&entry.file_name()) {
+            remove(&entry.path())?;
         }
     }
     Ok(())
 }
 
-fn snapshot(app: &App) -> Result<()> {
-    app.verify_dist()?;
-    copy_tree(&app.dist, &app.frontend, true)
-}
-
+/// Builds the web output (unless `build` is None: it is already there), then hands Tauri a
+/// stable copy of it, so a rebuild during a native build cannot change what gets packaged.
 pub fn prepare_frontend(app: &App, build: Option<impl FnOnce() -> Result<()>>) -> Result<()> {
-    let Some(build) = build else {
-        return snapshot(app);
-    };
-    if app.dist != app.output {
+    if let Some(build) = build {
         build()?;
-        return snapshot(app);
     }
-
-    // The frontend writes into the publication directory. Back it up on the same filesystem.
-    let temp = Builder::new()
-        .prefix(".native-frontend-")
-        .tempdir_in(&app.directory)?;
-    let previous = temp.path().join("previous");
-    let had_previous = app.output.try_exists()?;
-    if had_previous {
-        fs::rename(&app.output, &previous)?;
-    }
-    let result = build().and_then(|()| snapshot(app));
-    let restore = remove(&app.output).and_then(|()| {
-        if had_previous {
-            fs::rename(&previous, &app.output)?;
-        }
-        Ok(())
-    });
-    if let Err(error) = restore {
-        let recovery = temp.keep();
-        return Err(error).with_context(|| {
-            format!(
-                "Restoring previous output; recovery directory: {}",
-                recovery.display()
-            )
-        });
-    }
-    result
+    app.verify_dist()?;
+    copy_tree(&app.dist, &app.frontend)
 }
 
+/// One release output per platform, published as build/<app>/<version>/<app>.<extension>.
+/// The extension alone tells the platform apart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Spa,
-    Desktop,
+    Windows,
+    Macos,
+    Linux,
     Android,
     Ios,
 }
 
 impl Kind {
-    pub fn label(self) -> &'static str {
+    pub const ALL: [Kind; 6] = [
+        Kind::Spa,
+        Kind::Windows,
+        Kind::Macos,
+        Kind::Linux,
+        Kind::Android,
+        Kind::Ios,
+    ];
+
+    /// The desktop output this machine builds.
+    pub const DESKTOP: Kind = if cfg!(windows) {
+        Kind::Windows
+    } else if cfg!(target_os = "macos") {
+        Kind::Macos
+    } else {
+        Kind::Linux
+    };
+
+    /// (label, published extension, Tauri bundle that makes it: None = the bare executable)
+    const fn spec(self) -> (&'static str, &'static str, Option<&'static str>) {
         match self {
-            Self::Spa => "SPA",
-            Self::Desktop => "Desktop",
-            Self::Android => "Android",
-            Self::Ios => "iOS",
+            Kind::Spa => ("SPA", "spa", None),
+            Kind::Windows => ("Windows", "exe", None),
+            Kind::Macos => ("macOS", "dmg", Some("dmg")),
+            Kind::Linux => ("Linux", "AppImage", Some("appimage")),
+            Kind::Android => ("Android", "apk", None),
+            Kind::Ios => ("iOS", "ipa", None),
         }
     }
 
-    pub fn filename(self, app: &App) -> String {
-        match self {
-            Self::Spa => "spa".into(),
-            Self::Desktop => app.executable_name(),
-            Self::Android => format!("{}-{}.apk", app.package(), app.version()),
-            Self::Ios => format!("{}-{}.ipa", app.package(), app.version()),
-        }
+    pub const fn label(self) -> &'static str {
+        self.spec().0
+    }
+
+    pub const fn extension(self) -> &'static str {
+        self.spec().1
+    }
+
+    pub const fn bundle(self) -> Option<&'static str> {
+        self.spec().2
     }
 }
 
 pub type Artifact = (Kind, PathBuf);
 
+/// What build/<app>/<version>/ holds.
 pub fn published(app: &App) -> Result<Vec<Artifact>> {
-    if !app.output.try_exists()? {
-        return Ok(Vec::new());
-    }
-    let mut files = Vec::new();
-    if app.output.join("spa/index.html").is_file() {
-        files.push((Kind::Spa, app.output.join("spa")));
-    }
-    let mut entries = fs::read_dir(&app.output)?.collect::<io::Result<Vec<_>>>()?;
-    entries.sort_by_key(fs::DirEntry::file_name);
-    let prefix = format!("{}-", app.package());
-    for entry in entries {
-        if !entry.file_type()?.is_file() {
-            continue;
-        }
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let kind = if name == app.executable_name() {
-            Kind::Desktop
-        } else if name.starts_with(&prefix) && name.ends_with(".apk") {
-            Kind::Android
-        } else if name.starts_with(&prefix) && name.ends_with(".ipa") {
-            Kind::Ios
-        } else {
-            continue;
+    let mut found = Vec::new();
+    for kind in Kind::ALL {
+        let path = app.artifact(kind);
+        let present = match kind {
+            Kind::Spa => path.join("index.html").is_file(),
+            _ => path.is_file(),
         };
-        files.push((kind, entry.path()));
+        if present {
+            found.push((kind, path));
+        }
     }
-    Ok(files)
+    Ok(found)
 }
 
+/// Publishes `built` next to the web build, in this version's folder. Each file is copied in
+/// full before it takes its final name, and only after every target built. Other platforms'
+/// files stay, and so do other versions: each one has its own folder.
 pub fn publish(app: &App, built: &[Artifact]) -> Result<Vec<Artifact>> {
-    let temp = Builder::new()
-        .prefix(".native-build-")
-        .tempdir_in(&app.directory)?;
-    let stage = temp.path().join("next");
-    let previous = temp.path().join("previous");
-    copy_tree(&app.frontend, &stage.join("spa"), false)?;
-    for (kind, path) in published(app)? {
-        if kind != Kind::Spa && !built.iter().any(|(new, _)| *new == kind) {
-            fs::copy(
-                &path,
-                stage.join(path.file_name().context("Artifact filename missing")?),
-            )?;
-        }
-    }
+    fs::create_dir_all(&app.output)?;
     for (kind, path) in built {
-        fs::copy(path, stage.join(kind.filename(app)))?;
-    }
-
-    let had_previous = app.output.try_exists()?;
-    if had_previous {
-        fs::rename(&app.output, &previous)?;
-    }
-    if let Err(error) = fs::rename(&stage, &app.output) {
-        if had_previous && let Err(restore) = fs::rename(&previous, &app.output) {
-            let recovery = temp.keep();
-            bail!(
-                "Publication failed ({error}) and restore failed ({restore}); previous output at {}",
-                recovery.join("previous").display()
-            );
-        }
-        return Err(error).context("Publishing native artifacts");
+        let staged = Builder::new()
+            .prefix(".publishing-")
+            .tempfile_in(&app.output)?
+            .into_temp_path();
+        fs::copy(path, &staged)?;
+        staged
+            .persist(app.artifact(*kind))
+            .with_context(|| format!("Publishing {}", kind.label()))?;
     }
     published(app)
 }
