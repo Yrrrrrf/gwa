@@ -20,7 +20,7 @@ list:
 [doc('Choose a recipe and app target')]
 [group('meta')]
 menu:
-    ^{{ CLI }} menu --justfile '{{ JUSTFILE }}' --complete run 'apps/*' --complete preview 'apps/*' --complete build 'apps/*'
+    ^{{ CLI }} menu --justfile '{{ JUSTFILE }}' --complete run 'src/apps/*' --complete preview 'src/apps/*' --complete build 'src/apps/*'
 
 [group('meta')]
 [private]

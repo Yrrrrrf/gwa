@@ -46,7 +46,8 @@ export async function just(
   const result = await new Deno.Command("just", {
     cwd: directory,
     args,
-    env,
+    // The temp copy has no ../client/web/src/deploy.toml: point at the real one unless a test sets its own.
+    env: { GWA_DEPLOY: `${root}/../client/web/src/deploy.toml`, ...env },
     stdout: "piped",
     stderr: "piped",
   }).output();

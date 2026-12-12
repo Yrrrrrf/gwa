@@ -1,0 +1,23 @@
+# deploy.toml: where GWA lives. The one source for every public origin.
+# Read by: the client build (config/deploy.ts), the server config
+# (src/server/scripts/_shared.just) and deploy. Production origins are https://<host>.<domain>:
+# change `domain` or a host to move it, then rebuild the client and restart the server.
+# Not here: secrets and per-machine ports (src/server/.env), database settings (src/server/config).
+
+domain = "yrrrrrf.dev"
+
+[api]
+host = "gwa-api" # → https://gwa-api.yrrrrrf.dev (server public_origin, client API in builds)
+# The API the client uses in `just run`. A full URL, not just a port, so dev can point anywhere:
+# your server (127.0.0.1), a phone on your network (http://192.168.x.x:8080), or the live API
+# (https://gwa-api.yrrrrrf.dev) to work on the client without running the server.
+# The server's CORS always allows any loopback port in dev, so dev apps need no entry.
+dev = "http://127.0.0.1:8080"
+
+# Deployed apps: apps/<name> → build/<name>/<version>/spa/ → https://<host>.<domain>.
+# Each one is allowed by the server's CORS in production. An app not listed stays local only.
+# `deno task new-app` adds its line.
+[apps]
+svelte = "gwa" # → https://gwa.yrrrrrf.dev
+react = "gwa-react"
+vue = "gwa-vue"

@@ -24,7 +24,7 @@ async function withSocketServer(
 	}
 }
 
-// Fixture values on the reserved example.com domain (RFC 2606); only apiOrigin is real here.
+// Only apiOrigin matters here: a real local WebSocket server.
 const clientFor = (apiOrigin: string, socketTimeoutMs?: number) =>
 	createClient({
 		getToken: () => "test-token",
@@ -32,10 +32,6 @@ const clientFor = (apiOrigin: string, socketTimeoutMs?: number) =>
 		endpoints: {
 			environment: "dev",
 			apiOrigin,
-			dbNamespace: "app",
-			dbName: "main",
-			mainOrigin: "http://app.example.com",
-			visionOrigin: "http://vision.example.com",
 		},
 	});
 
@@ -91,10 +87,6 @@ Deno.test("connectSocket - rejects without a token, before opening a socket", as
 		endpoints: {
 			environment: "dev",
 			apiOrigin: "http://127.0.0.1:1",
-			dbNamespace: "app",
-			dbName: "main",
-			mainOrigin: "http://app.example.com",
-			visionOrigin: "http://vision.example.com",
 		},
 	});
 	const fault = await assertRejects(() => client.connectSocket(), ApiFault);
@@ -133,10 +125,6 @@ function fakeHttp(routes: Record<string, () => Response>) {
 		endpoints: {
 			environment: "dev",
 			apiOrigin: "http://api.example.com",
-			dbNamespace: "app",
-			dbName: "main",
-			mainOrigin: "http://app.example.com",
-			visionOrigin: "http://vision.example.com",
 		},
 	});
 	return { client, seen };

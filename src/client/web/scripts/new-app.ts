@@ -1,36 +1,46 @@
 /**
- * Scaffolds apps/<name> from apps/svelte (the base app) and initializes it.
+ * Scaffolds src/apps/<name> from src/apps/svelte (the base app) and initializes it.
  *
  * Usage:
- *   deno task new-app <name> [--description "..."]
+ *   deno task new-app <name> [--description "..."] [--host <subdomain> | --local]
  *
- * Copies apps/svelte, then renames what belongs to the app, not to its framework:
+ * Copies src/apps/svelte, then renames what belongs to the app, not to its framework:
  *   - deno.json: name @apps/<name>, version 0.0.1, description
  *   - logo: src/lib/assets/svelte.svg → <name>.svg, and every "/svelte.svg" reference
  *   - tests: the expected package name @apps/svelte → @apps/<name>
+ * Deploys it: adds `<name> = "<host>"` to [apps] in deploy.toml (host defaults to the API's
+ * prefix + name, e.g. gwa-api → gwa-<name>); --local leaves it out, so it stays local only.
  * Then links the new workspace member (deno install) and runs svelte-kit sync.
- * Every recipe (just run/types/test/build) discovers apps/* on its own.
+ * Every recipe (just run/types/test/build) discovers src/apps/* on its own.
  */
 
+import { DEPLOY_FILE, loadDeploy, origin } from "../src/config/deploy.ts";
+
 const ROOT = new URL("..", import.meta.url).pathname;
-const APPS = `${ROOT}apps`;
+const APPS = `${ROOT}src/apps`;
 const BASE = "svelte"; // the app every new app starts from
 const SKIP = new Set(["node_modules", ".svelte-kit", ".vite", "dist", "build"]);
-const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/; // same rule as build/<app>/ and the old native runner
+const NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/; // same rule as build/<app>/
 
 function fail(message: string): never {
 	console.error(`❌ ${message}`);
-	console.error('Usage: deno task new-app <name> [--description "..."]');
+	console.error(
+		'Usage: deno task new-app <name> [--description "..."] [--host <subdomain> | --local]',
+	);
 	Deno.exit(1);
 }
 
 function parse(args: string[]) {
 	let name: string | undefined;
 	let description: string | undefined;
+	let host: string | undefined;
+	let local = false;
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
 		if (arg === "--description")
 			description = args[++i] ?? fail("--description needs a value");
+		else if (arg === "--host") host = args[++i] ?? fail("--host needs a value");
+		else if (arg === "--local") local = true;
 		else if (arg.startsWith("-")) fail(`Unknown option ${arg}`);
 		else if (name === undefined) name = arg;
 		else fail(`Unexpected argument ${arg}`);
@@ -45,7 +55,8 @@ function parse(args: string[]) {
 		fail(
 			`"${name}" is not a valid app name (lowercase letters, digits, single hyphens).`,
 		);
-	return { name: normalized, description };
+	if (local && host) fail("--host and --local exclude each other.");
+	return { name: normalized, description, host, local };
 }
 
 async function exists(path: string) {
@@ -74,6 +85,26 @@ async function copy(from: string, to: string, files: string[] = []) {
 	return files;
 }
 
+/** deploy.toml with `name = "host"` appended to the [apps] table (comments and layout kept), validated. */
+function withApp(name: string, host: string) {
+	const lines = Deno.readTextFileSync(DEPLOY_FILE).split("\n");
+	const start = lines.findIndex((line) => line.trim() === "[apps]");
+	if (start < 0) fail("deploy.toml has no [apps] table.");
+	let end = lines.findIndex(
+		(line, i) => i > start && line.trimStart().startsWith("["),
+	);
+	if (end < 0) end = lines.length;
+	while (end > start + 1 && lines[end - 1].trim() === "") end--;
+	lines.splice(end, 0, `${name} = "${host}"`);
+	const text = lines.join("\n");
+	try {
+		if (loadDeploy(text).apps[name] === host) return text;
+	} catch (error) {
+		fail(`--host: ${(error as Error).message}`);
+	}
+	fail("could not add the app to deploy.toml.");
+}
+
 async function run(cwd: string, ...args: string[]) {
 	const { success } = await new Deno.Command(Deno.execPath(), {
 		args,
@@ -84,12 +115,25 @@ async function run(cwd: string, ...args: string[]) {
 	if (!success) fail(`deno ${args.join(" ")} failed in ${cwd}`);
 }
 
-const { name, description } = parse(Deno.args);
+const { name, description, host: chosen, local } = parse(Deno.args);
 const template = `${APPS}/${BASE}`;
 const target = `${APPS}/${name}`;
-if (await exists(target)) fail(`apps/${name} already exists.`);
+if (await exists(target)) fail(`src/apps/${name} already exists.`);
 
-console.log(`🚀 Creating @apps/${name} in apps/${name} from apps/${BASE}...`);
+// Where it will live, checked before anything is written.
+const deploy = loadDeploy();
+const host = local
+	? undefined
+	: (chosen ?? `${deploy.api.host.replace(/-api$/, "")}-${name}`);
+if (host !== undefined) {
+	if (name in deploy.apps)
+		fail(`[apps] in deploy.toml already lists ${name}.`);
+	if ([deploy.api.host, ...Object.values(deploy.apps)].includes(host))
+		fail(`${origin(deploy, host)} is already taken in deploy.toml.`);
+}
+const deployText = host === undefined ? undefined : withApp(name, host);
+
+console.log(`🚀 Creating @apps/${name} in src/apps/${name} from src/apps/${BASE}...`);
 const files = await copy(template, target);
 
 // Logo: the file and every reference to it.
@@ -108,16 +152,30 @@ for (const file of files) {
 }
 
 // Identity: name and version are the single source for build/<app>/<version>/.
-const manifest = JSON.parse(await Deno.readTextFile(`${target}/deno.json`));
-manifest.name = `@apps/${name}`;
-manifest.version = "0.0.1";
-manifest.description =
-	description ??
-	`${name.charAt(0).toUpperCase()}${name.slice(1)} app for GWA Client`;
-await Deno.writeTextFile(
-	`${target}/deno.json`,
-	`${JSON.stringify(manifest, null, "\t")}\n`,
-);
+// Only these three values change; the rest of the file keeps its layout.
+const manifestPath = `${target}/deno.json`;
+const values: Record<string, string> = {
+	name: `@apps/${name}`,
+	version: "0.0.1",
+	description:
+		description ??
+		`${name.charAt(0).toUpperCase()}${name.slice(1)} app for GWA Client`,
+};
+let manifest = await Deno.readTextFile(manifestPath);
+for (const [key, value] of Object.entries(values)) {
+	const field = new RegExp(`^(\\t"${key}": )"(?:[^"\\\\]|\\\\.)*"`, "m");
+	if (!field.test(manifest))
+		fail(`src/apps/${BASE}/deno.json has no top-level "${key}"`);
+	manifest = manifest.replace(field, `$1${JSON.stringify(value)}`);
+}
+if (JSON.parse(manifest).name !== values.name)
+	fail("could not rename deno.json");
+await Deno.writeTextFile(manifestPath, manifest);
+
+if (host !== undefined && deployText !== undefined) {
+	await Deno.writeTextFile(DEPLOY_FILE, deployText);
+	console.log(`🌐 Deploys to ${origin(deploy, host)} (deploy.toml)`);
+} else console.log("🏠 Local only: not added to deploy.toml");
 
 console.log("🔗 Linking the workspace member...");
 await run(ROOT, "install", "--quiet");
@@ -125,10 +183,10 @@ console.log("🧭 Syncing SvelteKit...");
 await run(target, "run", "-A", "npm:@sveltejs/kit/svelte-kit", "sync");
 
 console.log(`
-✅ @apps/${name} is ready in apps/${name}
+✅ @apps/${name} is ready in src/apps/${name}
 
 Next steps:
   just run          pick ${name} to start the dev server
-  just types        type-check (finds apps/* by itself)
+  just types        type-check (finds src/apps/* by itself)
   just test         run the tests
   just build        → build/${name}/0.0.1/spa/`);

@@ -1,9 +1,6 @@
 # all that start with a dot except .gitignore
 .*
 !.gitignore
-# keep the committed per-mode env files (public values only; *.local stays ignored)
-!config/.env.development
-!config/.env.production
 
 # lock files (from various package managers)
 *.lock
@@ -13,7 +10,7 @@ node_modules
 translations
 
 # generated
-# web output: build/<app>/<version>/spa/ (see config/app.config.ts outputDir)
+# web output: build/<app>/<version>/spa/ (see src/config/app.config.ts outputDir)
 /build/
 temp
 build

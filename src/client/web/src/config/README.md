@@ -81,7 +81,7 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
 - **oxlintrc.json**: Lint rules for [oxlint](https://oxc.rs) (`correctness` category as errors). Runs via `just lint`.
 - **fallowrc.json**: Unused dependency and dead-code detection configuration.
 
-### 6. `.env.development` & `.env.production`
+### 6. `deploy.ts` (reads `deploy.toml`)
 
-- **What**: The only source of the client's endpoint URLs (`VITE_GWA_*`). `vite dev` loads `.env.development`, `vite build` loads `.env.production`; `app.config.ts` sets `envDir` to this folder for every app.
-- **Rules**: Public values only (every `VITE_*` value ends up in the browser bundle). Both files must define the same keys; `sdk/api` tests check this and the prod rules (HTTPS/WSS, no loopback) against the real files. Personal overrides go in `.env.*.local` (git-ignored).
+- **What**: `deploy.toml` is the one source of every public origin, shared with the server: `domain`, `[api]` (`host`, `dev`) and `[apps]` (app name → subdomain). `deploy.ts` loads and validates it; `app.config.ts` injects the API origin as `VITE_GWA_API_ORIGIN`: `api.dev` in `vite dev`/tests, `https://<api.host>.<domain>` in `vite build`. The server derives its `public_origin` and production CORS from the same file.
+- **Rules**: No `.env` files and no URLs in code. Every `[apps]` entry must exist in `apps/`; production origins are HTTPS and not loopback (`sdk/api` tests check the real file). `deno task new-app` adds the new app's line (`--local` keeps it out). Moving the app means editing this file, rebuilding the client and restarting the server.

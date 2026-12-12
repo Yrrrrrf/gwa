@@ -9,13 +9,13 @@ ci *flags: (test flags) (check flags)
 [group('deploy')]
 [positional-arguments]
 build *flags:
-    ^{{ CLI }} exec {{ flags }} --title BUILD --select all --cwd 'apps/*' -- {{ EXEC }}vite build
+    ^{{ CLI }} exec {{ flags }} --title BUILD --select all --cwd 'src/apps/*' -- {{ EXEC }}vite build
 
 [doc('Preview production build (builds first, then launches preview server)')]
 [group('deploy')]
 [positional-arguments]
 preview *flags: (build flags)
-    ^{{ CLI }} exec {{ flags }} --title PREVIEW --select one --cwd 'apps/*' -- {{ EXEC }}vite preview
+    ^{{ CLI }} exec {{ flags }} --title PREVIEW --select one --cwd 'src/apps/*' -- {{ EXEC }}vite preview
 
 [confirm("Ship release to production?")]
 [doc('Publish build release')]

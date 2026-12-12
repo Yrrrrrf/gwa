@@ -1,8 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type PluginOption, type UserConfig } from "vite-plus";
+import { apiOrigin, loadDeploy } from "./deploy.ts";
 
-// .env.development / .env.production live next to this file (config/).
-const ENV_DIR = new URL(".", import.meta.url).pathname;
 const SDK_ROOT = new URL("../sdk", import.meta.url).pathname;
 // Each app's assets (served as-is at "/"): apps/<app>/src/lib/assets/.
 export const ASSETS_DIR = "src/lib/assets";
@@ -15,10 +14,10 @@ export interface GwaApp {
 
 /**
  * Where the web build of `app` lands: web/build/<app>/<version>/spa/, one folder per version.
- * Relative to the app's root (apps/<app>), as Vite and SvelteKit resolve it.
+ * Relative to the app's root (src/apps/<app>), as Vite and SvelteKit resolve it.
  */
 export const outputDir = (app: GwaApp) =>
-	`../../build/${app.name.split("/").pop()}/${app.version}/spa`;
+	`../../../build/${app.name.split("/").pop()}/${app.version}/spa`;
 
 export interface GwaConfig {
 	app: GwaApp;
@@ -30,8 +29,13 @@ export interface GwaConfig {
 export function defineGWA(options: GwaConfig) {
 	const { app, plugins = [], extraPlugins = [], overrides = {} } = options;
 
-	return defineConfig({
-		envDir: ENV_DIR,
+	return defineConfig(({ mode }) => ({
+		// The API origin comes from deploy.toml: api.dev in `vite dev`, the public API in `vite build`.
+		define: {
+			"import.meta.env.VITE_GWA_API_ORIGIN": JSON.stringify(
+				apiOrigin(loadDeploy(), mode === "production"),
+			),
+		},
 		publicDir: ASSETS_DIR,
 		// Outside the app root, so Vite only clears it when told to.
 		build: { outDir: outputDir(app), emptyOutDir: true },
@@ -49,7 +53,7 @@ export function defineGWA(options: GwaConfig) {
 			noExternal: ["rune-lab", "arkano"],
 		},
 		...overrides,
-	});
+	}));
 }
 
 export type { PluginOption };

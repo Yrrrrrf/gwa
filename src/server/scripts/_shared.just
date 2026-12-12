@@ -35,12 +35,13 @@ _environment profile="dev":
         mut cfg = {}
         for file in [server database services toolchains] { $cfg = ($cfg | merge deep (open ($"config/($file).toml"))) }
         $cfg = ($cfg | merge deep (open ($"config/profiles/($profile).toml")))
-        let public_origin = ($env.GWA_PUBLIC_ORIGIN? | default $cfg.server.public_origin | str trim)
-        let cors_origins = if (($env.GWA_CORS_ORIGINS? | default "" | str trim) | is-not-empty) {
-            $env.GWA_CORS_ORIGINS | split row ',' | each {|o| $o | str trim } | where {|o| $o | is-not-empty }
-        } else {
-            $cfg.server.cors_origins
-        }
+        # Public origins come only from client/web/src/deploy.toml (GWA_DEPLOY points tests at another file):
+        # prod → https://<host>.<domain> for the API and every app; dev → api.dev, and CORS stays
+        # empty because the engine already allows any loopback origin in dev.
+        let deploy = (open ($env.GWA_DEPLOY? | default ../client/web/src/deploy.toml))
+        let public_origin = if $profile == prod { $"https://($deploy.api.host).($deploy.domain)" } else { $deploy.api.dev }
+        let cors_origins = if $profile == prod { $deploy.apps | values | each {|host| $"https://($host).($deploy.domain)" } } else { [] }
+        if $profile == prod and ($cors_origins | is-empty) { error make {msg: "deploy.toml lists no apps for production CORS"} }
         $cfg = ($cfg | upsert server.public_origin $public_origin | upsert server.cors_origins $cors_origins)
         if $profile == prod and (not ($public_origin | str starts-with 'https://') or ($public_origin =~ '^https://(localhost|127\.0\.0\.1)(:|/|$)')) {
             error make {msg: "production requires a non-loopback HTTPS public_origin"}

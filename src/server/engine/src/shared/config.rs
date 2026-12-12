@@ -13,7 +13,11 @@ pub struct Config {
 pub struct Server {
     pub http_bind: SocketAddr,
     pub grpc_bind: SocketAddr,
+    // Both come from client/web/src/deploy.toml (scripts/_shared.just writes them into the runtime file);
+    // missing means invalid for public_origin, and "loopback only" for CORS in dev.
+    #[serde(default)]
     pub public_origin: String,
+    #[serde(default)]
     pub cors_origins: Vec<String>,
     pub max_body_bytes: usize,
     pub operation_timeout_seconds: u64,
@@ -54,15 +58,7 @@ fn is_loopback_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
 }
 
-fn is_tauri_origin(url: &reqwest::Url) -> bool {
-    match url.scheme() {
-        "tauri" => url.host_str() == Some("localhost") && url.port().is_none(),
-        "http" | "https" => url.host_str() == Some("tauri.localhost") && url.port().is_none(),
-        _ => false,
-    }
-}
-
-fn validate_origin(raw: &str, prod: bool, allow_tauri: bool) -> Result<(), Fault> {
+fn validate_origin(raw: &str, prod: bool) -> Result<(), Fault> {
     if raw.trim().is_empty() || raw != raw.trim() || raw.ends_with('/') || raw == "*" {
         return Err(Fault::invalid("invalid origin format"));
     }
@@ -76,9 +72,6 @@ fn validate_origin(raw: &str, prod: bool, allow_tauri: bool) -> Result<(), Fault
         return Err(Fault::invalid(
             "origin must not contain path, query, or credentials",
         ));
-    }
-    if allow_tauri && is_tauri_origin(&url) {
-        return Ok(());
     }
     if !["http", "https"].contains(&url.scheme()) {
         return Err(Fault::invalid("origin must use http or https"));
@@ -115,12 +108,15 @@ impl Config {
             return Err(Fault::invalid("distinct nonzero listener ports required"));
         }
         let prod = self.profile.name == "prod";
-        validate_origin(&self.server.public_origin, prod, false)?;
-        if self.server.cors_origins.is_empty() {
-            return Err(Fault::invalid("at least one CORS origin is required"));
+        validate_origin(&self.server.public_origin, prod)?;
+        // Dev allows any loopback origin (allows_origin), so its list may be empty.
+        if prod && self.server.cors_origins.is_empty() {
+            return Err(Fault::invalid(
+                "production requires at least one CORS origin",
+            ));
         }
         for origin in &self.server.cors_origins {
-            validate_origin(origin, prod, true)?;
+            validate_origin(origin, prod)?;
         }
         if self.server.max_body_bytes == 0
             || self.server.operation_timeout_seconds == 0
@@ -189,8 +185,12 @@ mod tests {
         assert!(c.validate().is_ok());
         assert!(c.allows_origin("http://localhost:5173"));
         assert!(c.allows_origin("http://127.0.0.1:49152"));
-        assert!(c.allows_origin("tauri://localhost"));
+        assert!(c.server.cors_origins.is_empty());
         assert!(!c.allows_origin("https://evil.example"));
+        assert!(!c.allows_origin("tauri://localhost"));
+        c.server.public_origin = String::new();
+        assert!(c.validate().is_err());
+        c.server.public_origin = "http://127.0.0.1:8080".into();
         c.services.notify.enabled = false;
         c.services.report.enabled = false;
         assert!(crate::service::registry(&c).unwrap().names().is_empty());
@@ -210,7 +210,10 @@ pub fn fixture() -> Config {
         include_str!("../../../config/services.toml"),
         include_str!("../../../config/profiles/dev.toml")
     );
-    toml::from_str(&text).unwrap()
+    let mut config: Config = toml::from_str(&text).unwrap();
+    // What scripts/_shared.just derives from client/web/src/deploy.toml for dev.
+    config.server.public_origin = "http://127.0.0.1:8080".into();
+    config
 }
 #[cfg(test)]
 mod production_tests {
@@ -219,22 +222,17 @@ mod production_tests {
         let mut config = fixture();
         config.profile.name = "prod".into();
         config.profile.log_format = "json".into();
-        config.server.public_origin = "https://gwa-api.yrrrrrf.dev".into();
-        config.server.cors_origins = vec![
-            "https://gwa.yrrrrrf.dev".into(),
-            "https://gwa-vision.yrrrrrf.dev".into(),
-            "tauri://localhost".into(),
-            "http://tauri.localhost".into(),
-            "https://tauri.localhost".into(),
-        ];
+        // Reserved example domain (RFC 2606): the real origins live in client/web/src/deploy.toml.
+        config.server.public_origin = "https://api.example.com".into();
+        config.server.cors_origins = vec!["https://app.example.com".into()];
         config
     }
     #[test]
     fn production_token_and_provider_constraints() {
         let mut config = prod_fixture();
         assert!(config.validate().is_ok());
-        assert!(config.allows_origin("https://gwa.yrrrrrf.dev"));
-        assert!(config.allows_origin("tauri://localhost"));
+        assert!(config.allows_origin("https://app.example.com"));
+        assert!(!config.allows_origin("tauri://localhost"));
         assert!(!config.allows_origin("http://localhost:5173"));
         assert!(config.validate_token("").is_err());
         assert!(config.validate_token("too-short").is_err());
@@ -252,14 +250,18 @@ mod production_tests {
     #[test]
     fn production_origin_and_cors_constraints() {
         let mut config = prod_fixture();
-        config.server.public_origin = "http://gwa-api.yrrrrrf.dev".into();
+        config.server.public_origin = "http://api.example.com".into();
         assert!(config.validate().is_err());
         config.server.public_origin = "https://localhost:8080".into();
         assert!(config.validate().is_err());
-        config.server.public_origin = "https://gwa-api.yrrrrrf.dev".into();
+        config.server.public_origin = "https://api.example.com".into();
         config.server.cors_origins = vec!["*".into()];
         assert!(config.validate().is_err());
         config.server.cors_origins = vec!["http://localhost:5173".into()];
+        assert!(config.validate().is_err());
+        config.server.cors_origins = vec!["tauri://localhost".into()];
+        assert!(config.validate().is_err());
+        config.server.cors_origins = vec![];
         assert!(config.validate().is_err());
     }
 }

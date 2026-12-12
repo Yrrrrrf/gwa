@@ -1,28 +1,19 @@
-// Endpoint values live only in web/config/.env.development (vite dev) and
-// web/config/.env.production (vite build). This module holds no URLs of its own.
+// The API origin comes only from deploy.toml: config/app.config.ts injects it as
+// VITE_GWA_API_ORIGIN (api.dev in `vite dev`, https://<api.host>.<domain> in `vite build`).
+// This module holds no URLs of its own.
 
 export type GwaEnvironment = "dev" | "prod";
 
 export interface EndpointConfig {
 	readonly environment: GwaEnvironment;
 	readonly apiOrigin: string;
+	/** Always derived from apiOrigin: ws(s)://<api host>/ws */
 	readonly wsUrl: string;
-	readonly dbEndpoint: string | null;
-	readonly dbNamespace: string;
-	readonly dbName: string;
-	readonly mainOrigin: string;
-	readonly visionOrigin: string;
 }
 
 export interface EndpointOverrides {
 	readonly environment?: GwaEnvironment;
 	readonly apiOrigin?: string;
-	readonly wsUrl?: string;
-	readonly dbEndpoint?: string | null;
-	readonly dbNamespace?: string;
-	readonly dbName?: string;
-	readonly mainOrigin?: string;
-	readonly visionOrigin?: string;
 }
 
 type EnvRecord = Readonly<Record<string, string | boolean | undefined>>;
@@ -51,20 +42,6 @@ function readEnvString(env: EnvRecord, key: string): string | undefined {
 	if (typeof raw !== "string") return undefined;
 	const trimmed = raw.trim();
 	return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function requireValue(
-	override: string | undefined,
-	env: EnvRecord,
-	key: string,
-): string {
-	const value = override ?? readEnvString(env, key);
-	if (value === undefined) {
-		throw new Error(
-			`Missing ${key}: set it in web/config/.env.development (vite dev) or web/config/.env.production (vite build)`,
-		);
-	}
-	return value;
 }
 
 function stripTrailingSlash(url: string): string {
@@ -119,63 +96,26 @@ function assertProductionSafeUrl(
 	}
 }
 
-function validateProductionConfig(config: EndpointConfig): void {
-	assertProductionSafeUrl("apiOrigin", config.apiOrigin, ["https:"]);
-	assertProductionSafeUrl("wsUrl", config.wsUrl, ["wss:"]);
-	assertProductionSafeUrl("mainOrigin", config.mainOrigin, ["https:"]);
-	assertProductionSafeUrl("visionOrigin", config.visionOrigin, ["https:"]);
-	if (config.dbEndpoint !== null) {
-		assertProductionSafeUrl("dbEndpoint", config.dbEndpoint, [
-			"wss:",
-			"https:",
-		]);
-	}
-}
-
-function resolveDbEndpoint(
-	overrides: EndpointOverrides,
-	env: EnvRecord,
-): string | null {
-	const raw =
-		overrides.dbEndpoint !== undefined
-			? overrides.dbEndpoint
-			: (readEnvString(env, "VITE_GWA_DB_ENDPOINT") ?? null);
-	return raw ? stripTrailingSlash(raw) : null;
-}
-
 export function resolveEndpoints(
 	overrides: EndpointOverrides = {},
 	env: EnvRecord = readRuntimeEnv(),
 ): EndpointConfig {
 	const environment = parseEnvironment(env, overrides.environment);
-	const apiOrigin = stripTrailingSlash(
-		requireValue(overrides.apiOrigin, env, "VITE_GWA_API_ORIGIN"),
-	);
-	const wsUrl = stripTrailingSlash(
-		overrides.wsUrl ??
-			readEnvString(env, "VITE_GWA_WS_URL") ??
-			toWebSocketUrl(apiOrigin, "/ws"),
-	);
+	const raw = overrides.apiOrigin ?? readEnvString(env, "VITE_GWA_API_ORIGIN");
+	if (raw === undefined) {
+		throw new Error(
+			"Missing VITE_GWA_API_ORIGIN: build through config/app.config.ts, which reads deploy.toml",
+		);
+	}
+	const apiOrigin = stripTrailingSlash(raw);
 	const config: EndpointConfig = {
 		environment,
 		apiOrigin,
-		wsUrl,
-		dbEndpoint: resolveDbEndpoint(overrides, env),
-		dbNamespace: requireValue(
-			overrides.dbNamespace,
-			env,
-			"VITE_GWA_DB_NAMESPACE",
-		),
-		dbName: requireValue(overrides.dbName, env, "VITE_GWA_DB_NAME"),
-		mainOrigin: stripTrailingSlash(
-			requireValue(overrides.mainOrigin, env, "VITE_GWA_MAIN_ORIGIN"),
-		),
-		visionOrigin: stripTrailingSlash(
-			requireValue(overrides.visionOrigin, env, "VITE_GWA_VISION_ORIGIN"),
-		),
+		wsUrl: toWebSocketUrl(apiOrigin, "/ws"),
 	};
 	if (environment === "prod") {
-		validateProductionConfig(config);
+		assertProductionSafeUrl("apiOrigin", config.apiOrigin, ["https:"]);
+		assertProductionSafeUrl("wsUrl", config.wsUrl, ["wss:"]);
 	}
 	return config;
 }
