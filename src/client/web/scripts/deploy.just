@@ -1,4 +1,4 @@
-# deploy.just — ship · build, preview, publish, and release
+# deploy.just — ship · build, preview, and publish
 
 [doc('Run quality gate (check + test) (pass -v for detailed logs, -p for parallel)')]
 [group('ci')]
@@ -24,12 +24,3 @@ publish: ci build
     @echo "✓ Published release successfully"
 
 cycle: prepare (ci "-vp") build
-
-# Native runner (Rust): builds an app's web output and packages it with Tauri.
-NATIVE := "cargo run --quiet --locked --target-dir native/runner/target --manifest-path native/runner/Cargo.toml --"
-
-[doc('Release an app: build/<app>/<version>/{spa/,<app>.exe|dmg|deb|rpm|apk|ipa,<app>}, whatever this machine can build (inside nix develop .#<platform>)')]
-[group('deploy')]
-[positional-arguments]
-release app *flags:
-    ^{{ NATIVE }} build {{ app }} {{ flags }}

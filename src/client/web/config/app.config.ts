@@ -15,7 +15,6 @@ export interface GwaApp {
 
 /**
  * Where the web build of `app` lands: web/build/<app>/<version>/spa/, one folder per version.
- * Native builds land next to it as <app>.<kind> (see native/runner, App::artifact).
  * Relative to the app's root (apps/<app>), as Vite and SvelteKit resolve it.
  */
 export const outputDir = (app: GwaApp) =>

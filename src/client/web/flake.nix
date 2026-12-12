@@ -43,15 +43,9 @@
             echo "🦇 ''${PURPLE}GWA Client ''${RESET}[🦕 ''${CYAN}v''${DENO_V}''${RESET} | ✅ ''${CYAN}v''${JUST_V}''${RESET} | 📦 ''${CYAN}v''${PODMAN_V}''${RESET}]"
           '';
         };
-        # One shell per platform (linux, android, windows, ios) plus `full`: native/nix.nix.
-        native = import ./native/nix.nix {
-          inherit pkgs nixpkgs system;
-          defaultShell = default;
-        };
       in
       {
-        devShells = native.shells // { inherit default; };
-        apps = native.apps;
+        devShells = { inherit default; };
       }
     );
 }
