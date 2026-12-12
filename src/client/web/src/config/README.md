@@ -6,9 +6,9 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
 
 ## 🏛️ System Invariants & Monorepo Model
 
-- **No per-package `package.json`**: The workspace relies exclusively on root `deno.json` (`"workspace": ["./sdk/**", "./apps/**"]`), `config/tsconfig.json`, and Vite resolver aliases.
+- **No per-package `package.json`**: The workspace relies exclusively on `src/deno.json` (`"workspace": ["./sdk/**", "./apps/**"]`; recipes pass `--config src/deno.json` since Deno only searches upward), `config/tsconfig.json`, and Vite resolver aliases.
 - **Dual module resolution**:
-  - Deno runtime: Resolves imports via root `deno.json` (`"@sdk": "./sdk/mod.ts"`, `"@sdk/*": "./sdk/*"`).
+  - Deno runtime: Resolves imports via `src/deno.json` (`"@sdk": "./sdk/mod.ts"`, `"@sdk/*": "./sdk/*"`).
   - Bundler / IDE: Resolves imports via `config/app.config.ts` (`resolve.alias`) and `config/tsconfig.json` (`compilerOptions.paths`).
 - **Canonical SDK specifier**: Standardized on `@sdk` (root `sdk/mod.ts`) and `@sdk/*` (submodules: `@sdk/ui`, `@sdk/state`, `@sdk/core`, `@sdk/api`).
 

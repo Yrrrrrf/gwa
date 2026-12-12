@@ -126,14 +126,15 @@ const host = local
 	? undefined
 	: (chosen ?? `${deploy.api.host.replace(/-api$/, "")}-${name}`);
 if (host !== undefined) {
-	if (name in deploy.apps)
-		fail(`[apps] in deploy.toml already lists ${name}.`);
+	if (name in deploy.apps) fail(`[apps] in deploy.toml already lists ${name}.`);
 	if ([deploy.api.host, ...Object.values(deploy.apps)].includes(host))
 		fail(`${origin(deploy, host)} is already taken in deploy.toml.`);
 }
 const deployText = host === undefined ? undefined : withApp(name, host);
 
-console.log(`🚀 Creating @apps/${name} in src/apps/${name} from src/apps/${BASE}...`);
+console.log(
+	`🚀 Creating @apps/${name} in src/apps/${name} from src/apps/${BASE}...`,
+);
 const files = await copy(template, target);
 
 // Logo: the file and every reference to it.
@@ -178,7 +179,7 @@ if (host !== undefined && deployText !== undefined) {
 } else console.log("🏠 Local only: not added to deploy.toml");
 
 console.log("🔗 Linking the workspace member...");
-await run(ROOT, "install", "--quiet");
+await run(`${ROOT}src`, "install", "--quiet"); // next to src/deno.json
 console.log("🧭 Syncing SvelteKit...");
 await run(target, "run", "-A", "npm:@sveltejs/kit/svelte-kit", "sync");
 

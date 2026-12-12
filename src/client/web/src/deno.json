@@ -4,13 +4,13 @@
 	"license": "MIT",
 	"nodeModulesDir": "auto",
 	"minimumDependencyAge": "0",
-	"workspace": ["./src/sdk/**", "./src/apps/**"],
+	"workspace": ["./sdk/**", "./apps/**"],
 	"tasks": {
-		"new-app": "deno run --allow-read --allow-write --allow-run scripts/new-app.ts"
+		"new-app": "deno run --config deno.json --allow-read --allow-write --allow-run ../scripts/new-app.ts"
 	},
 	"imports": {
-		"@sdk": "./src/sdk/mod.ts",
-		"@sdk/*": "./src/sdk/*",
+		"@sdk": "./sdk/mod.ts",
+		"@sdk/*": "./sdk/*",
 		"arkano": "npm:arkano@^0.0.2",
 		"vite-plus": "npm:vite-plus",
 		"tailwindcss": "npm:tailwindcss",

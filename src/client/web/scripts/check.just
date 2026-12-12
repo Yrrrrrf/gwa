@@ -13,12 +13,12 @@ lint:
 [doc('Audit all code namespaces')]
 [group('check')]
 audit:
-    ^{{ EXEC }}fallow -c src/config/fallowrc.json
+    cd src; ^{{ EXEC }}fallow -c config/fallowrc.json
 
 [doc('Check code health')]
 [group('check')]
 health:
-    ^{{ EXEC }}fallow health --score -c src/config/fallowrc.json
+    cd src; ^{{ EXEC }}fallow health --score -c config/fallowrc.json
 
 # ── Dynamic Matrix Quality Gates ────────────────────────────────────────
 
@@ -30,7 +30,7 @@ TYPES_RULES := '''
     "engine": "svelte-check-native",
     "cwd": "{root}",
     "env": { "SVN_ENGINE": "tsrs" },
-    "command": ["{exec}svelte-check-native", "--tsconfig", "src/sdk/tsconfig.json", "--config", "{package}/vite.config.ts"]
+    "command": ["{exec}svelte-check-native", "--workspace", "{package}", "--tsconfig", "../tsconfig.json", "--config", "vite.config.ts"]
   },
   {
     "packages": "src/sdk/*",

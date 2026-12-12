@@ -7,35 +7,35 @@ TEST_RULES := '''
     "pattern": "src/sdk/**/src/entities/*.test.ts",
     "engine": "deno",
     "cwd": "{root}",
-    "command": ["deno", "test", "--allow-all", "{package}"]
+    "command": ["deno", "test", "--allow-all", "--config", "src/deno.json", "{package}"]
   },
   {
     "packages": "src/sdk/*",
     "pattern": "src/sdk/*/src/*.test.ts",
     "engine": "deno",
     "cwd": "{root}",
-    "command": ["deno", "test", "--allow-all", "{package}"]
+    "command": ["deno", "test", "--allow-all", "--config", "src/deno.json", "{package}"]
   },
   {
     "packages": "src/sdk/*",
     "pattern": "src/sdk/**/*.svelte.ts",
     "engine": "vitest",
-    "cwd": "{root}",
-    "command": ["{exec}vitest", "run", "--config", "./src/config/vitest.config.ts", "--project", "{name}"]
+    "cwd": "{root}/src",
+    "command": ["{exec}vitest", "run", "--config", "./config/vitest.config.ts", "--project", "{name}"]
   },
   {
     "packages": "src/apps/*",
     "pattern": "src/apps/**/src/App.test.ts",
     "engine": "vitest",
-    "cwd": "{root}",
-    "command": ["{exec}vitest", "run", "--config", "./src/config/vitest.config.ts", "--project", "{name}"]
+    "cwd": "{root}/src",
+    "command": ["{exec}vitest", "run", "--config", "./config/vitest.config.ts", "--project", "{name}"]
   },
   {
     "packages": "src/apps/*",
     "pattern": "src/apps/**/src/routes/*.test.ts",
     "engine": "vitest",
-    "cwd": "{root}",
-    "command": ["{exec}vitest", "run", "--config", "./src/config/vitest.config.ts", "--project", "{name}"]
+    "cwd": "{root}/src",
+    "command": ["{exec}vitest", "run", "--config", "./config/vitest.config.ts", "--project", "{name}"]
   }
 ]
 '''
@@ -50,4 +50,4 @@ test *flags:
 [group('test')]
 [positional-arguments]
 coverage *flags:
-    ^{{ EXEC }}vitest run --coverage --config ./src/config/vitest.config.ts {{ flags }}
+    cd src; ^{{ EXEC }}vitest run --coverage --config ./config/vitest.config.ts {{ flags }}
