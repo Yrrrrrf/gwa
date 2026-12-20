@@ -13,77 +13,64 @@ _exec *argv:
 
 [private]
 [script]
-_project profile="dev":
-    def main [profile: string] {
+_resolve profile="dev" scope="runtime":
+    def main [profile: string, scope: string] {
         if $profile not-in [dev prod] { error make {msg: "profile must be dev or prod"} }
-        let project = ($env.GWA_PROJECT? | default (open $"config/profiles/($profile).toml").profile.project)
-        if $project !~ '^gwa-(dev|prod|test-[a-z0-9-]+)$' { error make {msg: "invalid project name"} }
-        if ($profile == prod and $project != gwa-prod) or ($profile == dev and $project == gwa-prod) { error make {msg: "profile/project mismatch"} }
-        print $project
+        let args = if $scope == project { [project $profile] } else { [$profile] }
+        let resolved = (^deno run --no-config --allow-read ../config/resolve.ts ...$args | from json)
+        let project = ($env.GWA_PROJECT? | default $resolved.project)
+        let test = ($profile == dev and $project =~ '^gwa-test-[a-z0-9-]+$' and $project !~ '-(dev|prod)$')
+        if not $test and $project != $resolved.project { error make {msg: "profile/project mismatch"} }
+        $resolved | upsert project $project | insert test $test | to json --raw | print
     }
+
+[private]
+[script]
+_project profile="dev":
+    def main [profile: string] { ^just _resolve $profile project | from json | get project | print }
 
 # Generate once at the public operation boundary. Observation helpers only read.
 [private]
 [script]
 _environment profile="dev":
     def main [profile: string] {
-        let project = (^just _project $profile | str trim)
+        let deploy = (^just _resolve $profile | from json)
+        let project = $deploy.project
         let session = $".state/($project).session"
         if ($session | path exists) and (($env.GWA_SESSION? | default "") != (open --raw $"($session)/owner" | str trim)) {
             error make {msg: "stop the active session before changing its configuration"}
         }
-        mut cfg = {}
-        for file in [server database services toolchains] { $cfg = ($cfg | merge deep (open ($"config/($file).toml"))) }
-        $cfg = ($cfg | merge deep (open ($"config/profiles/($profile).toml")))
-        # The production origin comes only from client/web/src/deploy.toml (GWA_DEPLOY points tests at another
-        # file): https://<host>.<domain>, the one origin of every app and of this server (at /api/*, which
-        # the client's serve.ts forwards without the prefix). Same origin: browsers send no CORS preflight,
-        # so CORS lists only that origin (the engine requires a non-empty list in prod). In dev the server's
-        # own address is its public_origin (set below, once host and port are known) and CORS stays empty:
-        # the engine allows loopback and private-network origins in dev.
-        let deploy = (open ($env.GWA_DEPLOY? | default ../client/web/src/deploy.toml))
-        # The rules client/web/src/config/deploy.ts applies too, for what the server uses: both sides check.
-        let label = '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
-        if ($deploy.domain? | describe) != string or $deploy.domain !~ '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$' { error make {msg: "deploy.toml: domain must be a domain name"} }
-        if ($deploy.host? | describe) != string or $deploy.host !~ $label { error make {msg: "deploy.toml: host must be a subdomain label"} }
-        # [apps]: name = dev port, for lowercase names and real ports.
-        let apps = ($deploy.apps? | default {})
-        if ($apps | describe) !~ '^record' or ($apps | is-empty) or ($apps | transpose name port | any {|app| $app.name !~ $label or ($app.port | describe) != int or $app.port < 1 or $app.port > 65535 }) { error make {msg: "deploy.toml: [apps] must map lowercase app names to dev ports"} }
-        if "api" in ($apps | columns) { error make {msg: "deploy.toml: the app name api is reserved for this server (/api/*)"} }
-        let public_origin = if $profile == prod { $"https://($deploy.host).($deploy.domain)" } else { "http://127.0.0.1" }
-        let cors_origins = if $profile == prod { [$public_origin] } else { [] }
-        $cfg = ($cfg | upsert server.public_origin $public_origin | upsert server.cors_origins $cors_origins)
-        if $profile == prod and (not ($public_origin | str starts-with 'https://') or ($public_origin =~ '^https://(localhost|127\.0\.0\.1)(:|/|$)')) {
-            error make {msg: "production requires a non-loopback HTTPS public_origin"}
-        }
+        mut cfg = ($deploy | select server database services worker auth profile | upsert profile.project $project | upsert profile.test $deploy.test)
+        let dev = {dev_api_token: "gwa-development-token", dev_db_password: "gwa-development-password"}
         mut token = ($env | get -o $cfg.auth.token_env | default "")
         mut password = ($env | get -o $cfg.database.password_env | default "")
         if $profile == dev {
-            if ($token | str trim | is-empty) { $token = $cfg.profile.dev_api_token }
-            if ($password | str trim | is-empty) { $password = $cfg.profile.dev_db_password }
+            if ($token | str trim | is-empty) { $token = $dev.dev_api_token }
+            if ($password | str trim | is-empty) { $password = $dev.dev_db_password }
         } else {
-            let dev = (open config/profiles/dev.toml).profile
             if ($token | str length) < 24 or ($password | str length) < 24 or $token == $dev.dev_api_token or $password == $dev.dev_db_password { error make {msg: "production requires explicit non-development credentials of at least 24 characters"} }
         }
         if $token =~ '[\r\n]' or $password =~ '[\r\n]' { error make {msg: "credentials cannot contain newlines"} }
-        let host = ($env.GWA_HOST? | default $cfg.network.host)
-        # Dev may also publish on a private network address (GWA_HOST=192.168.x.x) so a phone on the LAN can reach it.
-        let private = ($host =~ '^(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$')
-        if $host not-in [127.0.0.1 localhost] and not ($profile == dev and $private) { error make {msg: "published ports must remain loopback (dev also accepts a private network address)"} }
-        let dbport = ($env.GWA_DB_PORT? | default ($cfg.database.bind | split row ':' | last) | into int)
-        let httpport = ($env.GWA_HTTP_PORT? | default ($cfg.server.http_bind | split row ':' | last) | into int)
-        let grpcport = ($env.GWA_GRPC_PORT? | default ($cfg.server.grpc_bind | split row ':' | last) | into int)
-        let ports = [$dbport $httpport $grpcport]
-        if ($ports | any {|p| $p < 1 or $p > 65535 }) or ($ports | uniq | length) != 3 { error make {msg: "ports must be distinct and within 1..65535"} }
-        if $profile == dev { $cfg = ($cfg | upsert server.public_origin $"http://($host):($httpport)") }
-        if $cfg.database.readiness_timeout_seconds <= 0 or $cfg.database.readiness_delay_ms <= 0 { error make {msg: "readiness limits must be positive"} }
-        if $cfg.profile.data_policy not-in [upgrade reset] { error make {msg: "unknown data policy"} }
+        let host = $deploy.bind
+        if ($env.GWA_HOST? | default $host) != $host { error make {msg: "set dev.bind in deploy.toml, production is loopback only"} }
+        # Disposable tests reserve ephemeral ports. Real deployments use the manifest exclusively.
+        let overrides = [GWA_DB_PORT GWA_HTTP_PORT GWA_GRPC_PORT GWA_DB_NS GWA_DB_NAME]
+        if not $deploy.test and ($overrides | any {|key| $key in $env }) { error make {msg: "set ports in deploy.toml and database name in config/database.toml"} }
+        let dbport = ($env.GWA_DB_PORT? | default $deploy.ports.db | into int)
+        let httpport = ($env.GWA_HTTP_PORT? | default $deploy.ports.http | into int)
+        let grpcport = ($env.GWA_GRPC_PORT? | default $deploy.ports.grpc | into int)
+        if $deploy.test {
+            let ports = [$dbport $httpport $grpcport]
+            if ($ports | any {|p| $p < 1 or $p > 65535 }) or ($ports | uniq | length) != 3 { error make {msg: "invalid test ports"} }
+            # The consumer suite exercises every built-in operation, independent of product toggles.
+            $cfg = ($cfg | upsert server.public_origin $"http://($host):($httpport)" | upsert services.notify.enabled true | upsert services.report.enabled true | upsert services.notify.provider "file")
+        }
         let ns = ($env.GWA_DB_NS? | default $cfg.database.namespace)
         let database = ($env.GWA_DB_NAME? | default $cfg.database.database)
         for identifier in [$ns $database] { if $identifier !~ '^[a-zA-Z_][a-zA-Z0-9_]*$' { error make {msg: "invalid database identifier"} } }
         let package = (open engine/Cargo.toml).package
-        let inputs = ([.containerignore engine/Cargo.toml engine/Cargo.lock engine/build.rs engine/engine.Dockerfile db/db.Dockerfile config/toolchains.toml] | append (glob 'engine/src/**/*.rs') | append (glob 'config/contracts/**/*.proto') | sort)
-        let digest = ($inputs | each {|file| let relative = ($file | path expand | path relative-to (pwd)); $"($relative):((open --raw $file) | hash sha256)"} | str join (char newline) | hash sha256 | str substring 0..11)
+        let inputs = ([.containerignore engine/Cargo.toml engine/Cargo.lock engine/build.rs engine/engine.Dockerfile db/db.Dockerfile] | append (glob 'engine/src/**/*.rs') | append (glob 'contracts/**/*.proto') | sort)
+        let digest = ($inputs | each {|file| let relative = ($file | path expand | path relative-to (pwd)); $"($relative):((open --raw $file) | hash sha256)"} | append $cfg.database.version | str join (char newline) | hash sha256 | str substring 0..11)
         mkdir .state
         ^chmod 700 .state
         let runtime = ($".state/($project).toml" | path expand)
@@ -91,7 +78,7 @@ _environment profile="dev":
         let projection = ($cfg | select server worker auth services | insert profile ($cfg.profile | select name log_format))
         let vars = {
             GWA_PROJECT: $project, GWA_VERSION: $package.version, GWA_IMAGE_TAG: $"($package.version)-($digest)", GWA_RUST_VERSION: $package.rust-version,
-            GWA_NU_VERSION: $cfg.toolchains.nushell, GWA_DB_VERSION: $cfg.toolchains.surrealdb,
+            GWA_DB_VERSION: $cfg.database.version,
             GWA_API_TOKEN: $token, GWA_API_TOKEN_ENV: $cfg.auth.token_env, GWA_DB_PASSWORD: $password,
             GWA_DB_USER: $cfg.database.user, GWA_DB_NS: $ns, GWA_DB_NAME: $database,
             GWA_DB_BIND: $cfg.database.bind, GWA_DB_PATH: $cfg.database.path,
@@ -132,7 +119,6 @@ _compose profile unit *argv:
     def --wrapped main [profile: string, unit: string, ...argv: string] {
         if $unit not-in [db engine] { error make {msg: "unit must be db or engine"} }
         let state = (^just _state $profile | from json)
-        let version = (^podman-compose --version | str trim)
         load-env $state.env
         $env.GWA_POD = $"($state.env.GWA_PROJECT)-($unit)-pod"
         ^podman-compose --podman-path podman -f compose.yaml -p $"($state.env.GWA_PROJECT)-($unit)" --profile $unit ...$argv
@@ -158,7 +144,7 @@ _volumes profile="dev":
                 let owner = (^podman volume inspect $volume | from json | first | get Labels.gwa_project?)
                 if $owner != $vars.GWA_PROJECT { error make {msg: $"refusing unowned volume ($volume)"} }
             } else if $exists.exit_code == 1 {
-                let created = (^podman volume create --label $"gwa_project=($vars.GWA_PROJECT)" $volume | complete)
+                let created = (^podman volume create --uid 65532 --gid 65532 --label $"gwa_project=($vars.GWA_PROJECT)" $volume | complete)
                 if $created.exit_code != 0 { error make {msg: $created.stderr} }
             } else { error make {msg: $exists.stderr} }
         }

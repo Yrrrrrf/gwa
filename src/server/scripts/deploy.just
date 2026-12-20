@@ -1,18 +1,20 @@
-# Initialize an empty database; refuse existing business data.
-[script]
-db-init profile="dev":
-    def main [profile: string] { let project = (^just _project $profile | str trim); if not ($".state/($project).json" | path exists) { ^just _environment $profile }; ^just _up $profile db; ^just _ready $profile db; ^just _db init $profile }
+# Refresh the projection before either standalone database operation.
+db-init profile="dev": (_environment profile) (_db-start "init" profile)
+db-migrate profile="dev": (_environment profile) (_db-start "upgrade" profile)
 
-# Apply append-only migrations with checksums and a database lock.
-[script]
-db-migrate profile="dev":
-    def main [profile: string] { let project = (^just _project $profile | str trim); if not ($".state/($project).json" | path exists) { ^just _environment $profile }; ^just _up $profile db; ^just _ready $profile db; ^just _db upgrade $profile }
+[private, script]
+_db-start action profile:
+    def main [action: string, profile: string] {
+        ^just _up $profile db
+        ^just _ready $profile db
+        ^just _db $action $profile
+    }
 
 [private, script]
 _db action profile="dev" upto="all":
     def main [action: string, profile: string, upto: string] {
         if $action not-in [init upgrade verify ensure] { error make {msg: "action must be init, upgrade, verify or ensure"} }
-        let project = ($env.GWA_PROJECT? | default (open $"config/profiles/($profile).toml").profile.project)
+        let project = (^just _project $profile | str trim)
         let state = (open $".state/($project).json")
         def sql [file: string, project: string, params: record = {}] {
             let result = (^just _sql $file $project ($params | to json --raw) | complete)
@@ -59,7 +61,7 @@ _db action profile="dev" upto="all":
                     let _reply = (sql db/operations/apply.surql $project {BODY: $migration.body, VERSION: $migration.version, CHECKSUM: $migration.checksum})
                 }
                 if $action == init {
-                    let seed = if ($project | str starts-with gwa-test-) {"test"} else {$state.config.profile.seed}
+                    let seed = if $state.config.profile.test {"test"} else {$state.config.profile.seed}
                     if ($seed | is-not-empty) { print -e $"Seed ($seed)"; let _reply = (sql $"db/seeds/($seed).surql" $project) }
                 }
             }
@@ -77,18 +79,20 @@ _db action profile="dev" upto="all":
 deploy policy="configured": build
     def main [policy: string] {
         ^just _environment prod
-        let policy = (if $policy == configured {(open config/profiles/prod.toml).profile.data_policy} else {$policy})
+        let state = (^just _state prod | from json)
+        let policy = (if $policy == configured {$state.config.profile.data_policy} else {$policy})
         if $policy not-in [reset initialize upgrade] { error make {msg: "policy must be reset, initialize or upgrade"} }
-        ^just _environment prod
         if $policy == reset {
-            print 'RESET deletes gwa-prod-database and gwa-prod-artifacts. No backup is created.'
-            let answer = (input 'Type gwa-prod to confirm: ')
-            if $answer != gwa-prod { error make {msg: "reset cancelled"} }
-            $env.GWA_RESET_PROJECT = gwa-prod
+            let project = $state.env.GWA_PROJECT
+            print $"RESET deletes ($state.env.GWA_DB_VOLUME) and ($state.env.GWA_ARTIFACT_VOLUME). No backup is created."
+            let answer = (input $"Type ($project) to confirm: ")
+            if $answer != $project { error make {msg: "reset cancelled"} }
+            $env.GWA_RESET_PROJECT = $project
             ^just _reset prod
         }
+        ^just _ownership prod engine
         ^just _compose prod engine down
-        if $policy in [reset initialize] { ^just db-init prod } else { ^just db-migrate prod }
+        ^just _db-start (if $policy == upgrade {"upgrade"} else {"init"}) prod
         ^just _up prod engine
         ^just _ready prod engine
     }

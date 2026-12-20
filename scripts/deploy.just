@@ -5,8 +5,19 @@ ci: check test
 [doc('Deploy application stack')]
 [group('deploy')]
 deploy:
-    error make {msg: "Root deploy is not built yet: the server deploys with src/server (just deploy there), the web builds are served by src/client/web (just serve). See docs/todo.md."}
+    error make {msg: "Remote activation is manual. See ARCHITECTURE.md for pi-manifest and server-bundle."}
 
 [doc('Publish full release')]
 [group('deploy')]
 publish: ci deploy
+
+# Export only nonsecret Caddy/ingress metadata. Redirect to products/<host>.json.
+[group('deploy')]
+pi-manifest:
+    @^deno run --no-config --allow-read src/config/resolve.ts pi
+
+# A standalone server tree, with the same relative layout as the source checkout.
+[group('deploy')]
+server-bundle:
+    @mkdir build
+    @^tar -C src --exclude=node_modules --exclude=target --exclude=.state --exclude=.env -czf (pwd | path join build server.tar.gz) deploy.toml config server/justfile server/.containerignore server/compose.yaml server/scripts server/config server/contracts server/.env.example server/db server/engine server/tests

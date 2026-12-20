@@ -17,9 +17,12 @@ export async function copyTree(source: string, destination: string) {
   }
 }
 export async function template(name: string) {
-  const directory = `${root}/.state/lifecycle-${name}-${crypto.randomUUID()}`;
+  const fixture = `${root}/.state/lifecycle-${name}-${crypto.randomUUID()}`;
+  const directory = `${fixture}/server`;
+  await copyTree(`${root}/../config`, `${fixture}/config`);
+  await Deno.copyFile(`${root}/../deploy.toml`, `${fixture}/deploy.toml`);
   await Deno.mkdir(`${directory}/engine`, { recursive: true });
-  for (const dir of ["config", "db", "scripts"]) {
+  for (const dir of ["config", "contracts", "db", "scripts"]) {
     await copyTree(`${root}/${dir}`, `${directory}/${dir}`);
   }
   for (
@@ -36,7 +39,7 @@ export async function template(name: string) {
     await Deno.copyFile(`${root}/${file}`, `${directory}/${file}`);
   }
   await copyTree(`${root}/engine/src`, `${directory}/engine/src`);
-  return directory;
+  return fixture;
 }
 export async function just(
   directory: string,
@@ -44,10 +47,9 @@ export async function just(
   env: Record<string, string> = {},
 ) {
   const result = await new Deno.Command("just", {
-    cwd: directory,
+    cwd: `${directory}/server`,
     args,
-    // The temp copy has no ../client/web/src/deploy.toml: point at the real one unless a test sets its own.
-    env: { GWA_DEPLOY: `${root}/../client/web/src/deploy.toml`, ...env },
+    env,
     stdout: "piped",
     stderr: "piped",
   }).output();

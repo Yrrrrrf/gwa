@@ -7,6 +7,7 @@ import {
 } from "vite-plus";
 import {
 	API_PREFIX,
+	upstream,
 	appBase,
 	type Deploy,
 	findApp,
@@ -122,8 +123,8 @@ export function defineGWA(options: GwaConfig) {
 			strictPort: true,
 			// The API on this app's own origin, as in production: no CORS, the SDK just calls /api.
 			proxy: {
-				[API_PREFIX]: {
-					target: deploy.api,
+				[`^${API_PREFIX}(?:/|$|\\?)`]: {
+					target: upstream(deploy.dev),
 					ws: true,
 					rewrite: (path: string) => path.slice(API_PREFIX.length) || "/",
 				},

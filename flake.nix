@@ -14,9 +14,7 @@
         });
   in {
     # `nix develop` (or direnv, via .envrc) loads this environment.
-    # Root shell = the very basics shared by the whole template.
-    # Each subproject (client / engine / rpc / cli) grows its own
-    # flake later, so nobody loads a big env for just one part.
+    # Shared tools for the web, Rust engine, and container integration tests.
     devShells = forEachSupportedSystem ({pkgs}: {
       default = pkgs.mkShell {
         # tools that run on the host; pkg-config's setup hook is what
@@ -26,6 +24,17 @@
           just
           nushell
           protobuf
+          deno
+          nodejs
+          gum
+          cargo
+          cargo-audit
+          clippy
+          rustc
+          rustfmt
+          hurl
+          podman
+          podman-compose
         ];
         # libraries the build links against
         buildInputs = with pkgs; [

@@ -7,7 +7,7 @@ CLIENT_DIR := parent_directory(source_directory())
 CLI := "deno run -A jsr:@yrrrrrf/dv@0.0.5"
 # Runs an npm package binary: `{{ EXEC }}vite dev`. Swap this one line to change the runner (e.g. "bunx ").
 # deno.json lives in src/: Deno only looks for it upwards, so every run names it (absolute, works from any cwd).
-DENO_CONFIG := justfile_directory() / "src/deno.json"
+DENO_CONFIG := CLIENT_DIR / "src/deno.json"
 EXEC := "deno run -A --config " + DENO_CONFIG + " npm:"
 # EXEC for the matrix rules' JSON command lists: "{exec}vitest" becomes "deno", "run", "-A", "--config", "<web>/src/deno.json", "npm:vitest".
 EXEC_JSON := '"' + replace(EXEC, ' ', '", "')

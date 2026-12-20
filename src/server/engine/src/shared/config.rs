@@ -13,7 +13,7 @@ pub struct Config {
 pub struct Server {
     pub http_bind: SocketAddr,
     pub grpc_bind: SocketAddr,
-    // Set by scripts/_shared.just in the runtime file: prod from client/web/src/deploy.toml, dev from the server's own address;
+    // Set by scripts/_shared.just in the runtime file: prod from src/deploy.toml, dev from the server's own address;
     // missing means invalid for public_origin, and "loopback only" for CORS in dev.
     #[serde(default)]
     pub public_origin: String,
@@ -216,16 +216,33 @@ mod tests {
 
 #[cfg(test)]
 pub fn fixture() -> Config {
-    let text = format!(
-        "{}\n{}\n{}",
-        include_str!("../../../config/server.toml"),
-        include_str!("../../../config/services.toml"),
-        include_str!("../../../config/profiles/dev.toml")
-    );
-    let mut config: Config = toml::from_str(&text).unwrap();
-    // What scripts/_shared.just sets for dev: the server's own address.
-    config.server.public_origin = "http://127.0.0.1:8080".into();
-    config
+    toml::from_str(
+        r#"
+[server]
+http_bind = "0.0.0.0:8080"
+grpc_bind = "0.0.0.0:50051"
+public_origin = "http://127.0.0.1:8080"
+artifacts_dir = "/artifacts"
+max_body_bytes = 65536
+operation_timeout_seconds = 10
+shutdown_timeout_seconds = 15
+[worker]
+capacity = 32
+retained_jobs = 256
+[auth]
+token_env = "GWA_API_TOKEN"
+[services.notify]
+enabled = true
+provider = "file"
+webhook_url = ""
+[services.report]
+enabled = true
+[profile]
+name = "dev"
+log_format = "pretty"
+"#,
+    )
+    .unwrap()
 }
 #[cfg(test)]
 mod production_tests {
@@ -234,7 +251,7 @@ mod production_tests {
         let mut config = fixture();
         config.profile.name = "prod".into();
         config.profile.log_format = "json".into();
-        // Reserved example domain (RFC 2606): the real origins live in client/web/src/deploy.toml.
+        // Reserved example domain (RFC 2606): the real origins live in src/deploy.toml.
         config.server.public_origin = "https://api.example.com".into();
         config.server.cors_origins = vec!["https://app.example.com".into()];
         config

@@ -3,7 +3,7 @@ import * as loader from "@grpc/proto-loader";
 import { assert, equal } from "../../../helpers/assert.ts";
 import { contract, notify, report, token } from "../../../helpers/client.ts";
 const definition = loader.loadSync(
-  new URL("../../../../config/contracts/system/system.proto", import.meta.url).pathname,
+  new URL("../../../../contracts/system/system.proto", import.meta.url).pathname,
   { keepCase: true, defaults: true },
 );
 const method = (definition["gwa.system.Capabilities"] as grpc.ServiceDefinition).Invoke;

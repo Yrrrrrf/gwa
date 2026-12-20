@@ -2,7 +2,7 @@ import protobuf from "protobufjs";
 import { assert, equal } from "../../helpers/assert.ts";
 
 Deno.test("canonical capability contracts and generic gRPC envelope load together", async () => {
-  const base = new URL("../../../config/contracts/", import.meta.url);
+  const base = new URL("../../../contracts/", import.meta.url);
   const schema = await new protobuf.Root().load([
     new URL("notify/notify.proto", base).pathname,
     new URL("report/report.proto", base).pathname,

@@ -17,7 +17,7 @@ let apiStatus = $state<Status>({ live: false, detail: "…" });
 const fromVersion = (found: AppVersion | null): Status =>
 	found ? { live: true, detail: `v${found.version}` } : { live: false, detail: "offline" };
 
-// /health answers as soon as the server runs; /ready once its database is up.
+// /health answers as soon as the server runs; /ready once the engine has started.
 async function checkApi(): Promise<Status> {
 	try {
 		await api.health();

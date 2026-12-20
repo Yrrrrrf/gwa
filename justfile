@@ -1,8 +1,8 @@
 set shell := ["nu", "-c"]
 set dotenv-load
 
-mod client 'src/client/justfile'
-mod server 'src/server/server.just'
+mod client 'src/client/web/justfile'
+mod server 'src/server/justfile'
 
 import 'scripts/_shared.just'
 import 'scripts/dev.just'

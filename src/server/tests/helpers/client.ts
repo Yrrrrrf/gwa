@@ -1,6 +1,6 @@
 import { up } from "up-fetch";
 import protobuf from "protobufjs";
-const contractRoot = new URL("../../config/contracts/", import.meta.url);
+const contractRoot = new URL("../../contracts/", import.meta.url);
 const paths: string[] = [];
 for (const dir of Deno.readDirSync(contractRoot)) {
   if (dir.isDirectory) {

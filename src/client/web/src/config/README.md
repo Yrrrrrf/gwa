@@ -81,16 +81,15 @@ Dense reference for `config/` tooling, module resolution rules, and environmenta
 - **oxlintrc.json**: Lint rules for [oxlint](https://oxc.rs) (`correctness` category as errors). Runs via `just lint`.
 - **fallowrc.json**: Unused dependency and dead-code detection configuration.
 
-### 6. `deploy.ts` (reads `deploy.toml`)
+### 6. Shared deployment manifest
 
-- **What**: `deploy.toml` says where every app lives, shared with the server: `domain` and `host` (production: `https://<host>.<domain>/<app>/`, the server at `/api/`), `api` (where this machine's server listens) and `[apps]` (`name = dev port`). Every app is served at `/<name>/` in dev and production; only the origin in front changes.
-- **How**: `parseDeploy` validates the file (unknown keys, names, `api` reserved, ports unique and not the server's, URL shape); `checkApps` checks each app has `apps/<name>/deno.json` named `@apps/<name>` and its logo `src/lib/assets/<name>.svg`; `route()` decides who answers a production path. `app.config.ts` gives each app its base (`kitBase` for SvelteKit's `paths.base`), its port (strict) and the `/api` proxy, and injects `gwaInfo` as the `__GWA__` constant (`dev` is true under `vite dev`), read by `@sdk/core` `gwa()` and `appUrl()`. Each app also serves `<base>version.json` (`{name, version}`, CORS-open), what the app buttons probe.
-- **Links between apps**: `appUrl()` is `/<name>/` in production (same origin) and `<page protocol>//<page host>:<port>/<name>/` in dev, so dev links also work from a phone on the LAN.
-- **Why `__GWA__`, not `import.meta.env.GWA`**: Vitest backs `import.meta.env` with the shared process environment and loads every project's config, so one app's value leaked into another app's tests. The app tests assert each app sees itself.
-- **Rules**: `gwa new-app <name>` makes the app; add `<name> = <free port>` to `[apps]`. Moving the deployment means editing `domain`/`host`, rebuilding the client and restarting the server. The server checks the same file (`src/server/scripts/_shared.just`), and a server test checks `api` points at the server's default HTTP port.
+[The product manifest](../../../../deploy.toml) supplies application order,
+published ports, domain and host. The shared validator checks the product
+configuration. The web adapter verifies each folder, app name and logo before
+injecting public app metadata. `gwa new-app` registers a new app automatically.
 
-### 7. Running it: `just run` (dev) and `serve.ts` (production)
+### 7. Routing
 
-- **`just run [app]`**: plain `vite dev` for one app in the foreground (its output, colors and keys), on its `deploy.toml` port; with no name, `gum` lists `[apps]` to pick from. One terminal per app; the app buttons show which others are up. `/api` on every app's port goes to `api` through Vite's proxy (prefix removed).
-- **`just serve`** (production) / **`just preview`** (build, then serve): `config/serve.ts` serves every `build/<app>/<version>/spa/` at `/<app>/` with `@std/http` `serveDir` (SPA routes fall back to the app's `index.html`; a missing file is a 404), `/` and `/<app>` redirect (308), a year of cache for hashed files (`assets/`, `_app/immutable/`) and `no-cache` for the rest; `/api/*` (HTTP and WebSockets) goes to `api` without the prefix. It listens on `127.0.0.1:4173` (`GWA_SERVE_PORT`): a tunnel (Cloudflare) or any TLS proxy in front makes it `https://<host>.<domain>`.
-- **Tests** (`config/*.test.ts`): every `deploy.toml` mistake, the routes, and `serve.ts` over fake builds and a fake API (SPA fallback, redirects, cache headers, `/api` prefix and `Origin`, WebSockets, a down API).
+`just run [app]` starts Vite with a strict port. `just serve` previews all builds
+on one origin. Both use the dev upstream for HTTP and WebSockets. Caddy handles
+production routing on the Pi. See [the template guide](../../../../../ARCHITECTURE.md).

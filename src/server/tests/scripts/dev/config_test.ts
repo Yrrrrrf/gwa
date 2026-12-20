@@ -1,16 +1,14 @@
 import { assert, equal } from "../../helpers/assert.ts";
 import { just, template } from "../../helpers/template.ts";
 
-const readRuntime = async (path: string) => JSON.parse(await Deno.readTextFile(path)).config;
-
 Deno.test("configuration projects credentials privately and observation does not rewrite it", async () => {
   const dir = await template("config");
   try {
     const env = { GWA_PROJECT: "gwa-test-config" };
     const result = await just(dir, ["_environment", "dev"], env);
     assert(result.success, result.stderr);
-    const configPath = `${dir}/.state/gwa-test-config.toml`;
-    const statePath = `${dir}/.state/gwa-test-config.json`;
+    const configPath = `${dir}/server/.state/gwa-test-config.toml`;
+    const statePath = `${dir}/server/.state/gwa-test-config.json`;
     const before = (await Deno.stat(statePath)).mtime!.getTime();
     const config = await Deno.readTextFile(configPath);
     assert(!config.includes("gwa-development-token"));
@@ -59,94 +57,131 @@ Deno.test("configuration rejects port collisions, unsafe projects and implicit p
   }
 });
 
-// A fork changes only deploy.toml: the runtime config follows it (reserved example.com domain).
-const DEPLOY = `domain = "example.com"
-host = "shop"
-api = "http://127.0.0.1:9090"
+Deno.test("standalone server derives both profiles and isolates two products from the manifest", async () => {
+  const dir = await template("deploy");
+  try {
+    const deploy = `${dir}/deploy.toml`;
+    const prod = {
+      GWA_API_TOKEN: "explicit-test-production-token-123",
+      GWA_DB_PASSWORD: "explicit-test-production-password-123",
+    };
+    const database = `${dir}/server/config/database.toml`;
+    const server = `${dir}/server/config/server.toml`;
+    await Deno.writeTextFile(
+      database,
+      (await Deno.readTextFile(database))
+        .replace(/^name = .*/m, 'name = "sales"')
+        .replace(/^version = .*/m, 'version = "3.2.1"')
+        .replace(/^engine = .*/m, 'engine = "surrealkv"')
+        .replace(/^seed = .*/m, 'seed = "test"'),
+    );
+    await Deno.writeTextFile(
+      server,
+      (await Deno.readTextFile(server))
+        .replace(/^enabled = .*/gm, "enabled = true")
+        .replace("enabled = true", "enabled = false")
+        .replace(/^capacity = .*/m, "capacity = 2"),
+    );
+    const input = (host: string, offset: number) =>
+      `domain = "example.com"
+host = "${host}"
+dev = { http = ${9090 + offset}, grpc = 50051, db = 8000 }
+prod = { http = ${8180 + offset}, grpc = ${51051 + offset}, db = ${8100 + offset} }
 [apps]
 web = 5173
 admin = 5174
 `;
-
-Deno.test("configuration derives the public origin and CORS from deploy.toml", async () => {
-  const dir = await template("deploy");
-  try {
-    const deploy = `${dir}/deploy.toml`;
-    await Deno.writeTextFile(deploy, DEPLOY);
-    const prod = {
-      GWA_PROJECT: "gwa-prod",
-      GWA_API_TOKEN: "explicit-test-production-token-123",
-      GWA_DB_PASSWORD: "explicit-test-production-password-123",
-      GWA_DEPLOY: deploy,
-    };
-    const built = await just(dir, ["_environment", "prod"], prod);
-    assert(built.success, built.stderr);
-    const server = (await readRuntime(`${dir}/.state/gwa-prod.json`)).server;
-    // One origin for every app and the API (at /api via the client's serve.ts): CORS is just that origin.
-    equal(server.public_origin, "https://shop.example.com");
-    equal(server.cors_origins, ["https://shop.example.com"]);
-
-    // Dev: the server's own address, on loopback or a private network address; public hosts are refused.
-    const dev = { GWA_PROJECT: "gwa-test-deploy", GWA_DEPLOY: deploy, GWA_HTTP_PORT: "8181" };
-    assert((await just(dir, ["_environment", "dev"], dev)).success);
-    const local = (await readRuntime(`${dir}/.state/gwa-test-deploy.json`)).server;
-    equal(local.public_origin, "http://127.0.0.1:8181");
-    equal(local.cors_origins, []);
-    const lan = { ...dev, GWA_HOST: "192.168.1.20" };
-    assert((await just(dir, ["_environment", "dev"], lan)).success);
-    equal(
-      (await readRuntime(`${dir}/.state/gwa-test-deploy.json`)).server.public_origin,
-      "http://192.168.1.20:8181",
-    );
-    assert(!(await just(dir, ["_environment", "dev"], { ...dev, GWA_HOST: "8.8.8.8" })).success);
-    assert(
-      !(await just(dir, ["_environment", "prod"], { ...prod, GWA_HOST: "192.168.1.20" })).success,
-    );
-
-    // The same mistakes the client's config/deploy.ts rejects, rejected here too.
-    for (
-      const [broken, why] of [
-        [DEPLOY.replace('"example.com"', '"localhost"'), "domain must be a domain name"],
-        [DEPLOY.replace('host = "shop"', 'host = "Shop Front"'), "host must be a subdomain label"],
-        [DEPLOY.replace(/web = 5173\nadmin = 5174\n/, ""), "[apps] must map"],
-        [DEPLOY.replace("admin = 5174", "Admin = 5174"), "[apps] must map"],
-        [DEPLOY.replace("admin = 5174", 'admin = "5174"'), "[apps] must map"],
-        [DEPLOY.replace("admin = 5174", "admin = 70000"), "[apps] must map"],
-        [DEPLOY.replace("admin = 5174", "api = 5174"), "reserved"],
-        // the older layouts: a list of names, and [api] host with [apps] subdomains
-        [DEPLOY.replace(/\[apps\][\s\S]*/, 'apps = ["web", "admin"]\n'), "[apps] must map"],
-        [
-          'domain = "example.com"\n[api]\nhost = "shop-api"\n[apps]\nweb = "shop"\n',
-          "host must be",
-        ],
-      ] as const
-    ) {
-      await Deno.writeTextFile(deploy, broken);
+    for (const [host, offset] of [["shop-one", 0], ["shop-two", 100]] as const) {
+      await Deno.writeTextFile(deploy, input(host, offset));
       for (const profile of ["dev", "prod"]) {
-        const result = await just(dir, ["_environment", profile], profile === "dev" ? dev : prod);
-        assert(!result.success, `${profile} accepted: ${why}`);
-        assert(result.stderr.includes(why), `${profile}: expected "${why}" in ${result.stderr}`);
+        const result = await just(dir, ["_environment", profile], profile === "prod" ? prod : {});
+        assert(result.success, result.stderr);
+        const project = `${host}-${profile}`;
+        const path = `${dir}/server/.state/${project}.json`;
+        const { config, env } = JSON.parse(await Deno.readTextFile(path));
+        const port = (profile === "prod" ? 8180 : 9090) + offset;
+        equal(env.GWA_HTTP_PORT, String(port));
+        equal(env.GWA_DB_NS, host.replace("-", "_"));
+        equal(env.GWA_DB_NAME, "sales");
+        equal(env.GWA_DB_PATH, "surrealkv:/data/gwa");
+        equal(env.GWA_DB_VERSION, "3.2.1");
+        equal(config.worker.capacity, 2);
+        equal(config.profile.log_format, profile === "prod" ? "json" : "pretty");
+        equal(config.profile.seed, profile === "prod" ? "" : "test");
+        equal(env.GWA_RESTART_POLICY, profile === "prod" ? "unless-stopped" : "no");
+        equal(env.GWA_DB_VOLUME, project + "-database");
+        equal(env.GWA_NETWORK, project + "-network");
+        equal(env.GWA_ARTIFACT_VOLUME, project + "-artifacts");
+        equal(config.services.notify.enabled, false);
+        equal(config.services.report.enabled, true);
+        const origin = profile === "prod"
+          ? `https://${host}.example.com`
+          : `http://127.0.0.1:${port}`;
+        equal(config.server.public_origin, origin);
+        equal(config.server.cors_origins, profile === "prod" ? [origin] : []);
       }
+    }
+    for (
+      const override of [{ GWA_HOST: "192.168.1.20" }, { GWA_PROJECT: "gwa-prod" }, {
+        GWA_HTTP_PORT: "8080",
+      }] as Record<string, string>[]
+    ) {
+      assert(!(await just(dir, ["_environment", "prod"], { ...prod, ...override })).success);
+    }
+    await Deno.writeTextFile(deploy, input("shop", 0).replace("5174", "5173"));
+    for (const profile of ["dev", "prod"]) {
+      const result = await just(dir, ["_environment", profile], prod);
+      assert(!result.success && result.stderr.includes("already used"), result.stderr);
     }
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
 });
 
-// Both sides agree: the client (Vite in dev, serve.ts in production) sends /api to deploy.toml api,
-// which by default is this server's own default HTTP port (config/server.toml http_bind).
-Deno.test("the client's default api is this server's default HTTP port", async () => {
-  const read = async (file: string) => {
-    const out = await new Deno.Command("nu", {
-      args: ["--no-config-file", "-c", `open '${file}' | to json`],
-    }).output();
-    assert(out.success, new TextDecoder().decode(out.stderr));
-    return JSON.parse(new TextDecoder().decode(out.stdout));
-  };
-  const root = new URL("../../../", import.meta.url).pathname;
-  const deploy = await read(`${root}../client/web/src/deploy.toml`);
-  const server = await read(`${root}config/server.toml`);
-  const api = new URL(deploy.api);
-  equal(api.hostname, "127.0.0.1");
-  equal(api.port, server.server.http_bind.split(":").pop());
+Deno.test("invalid policy cannot replace a snapshot or block reading it", async () => {
+  const dir = await template("policy");
+  try {
+    const env = { GWA_PROJECT: "gwa-test-policy" };
+    const prepare = () => just(dir, ["_environment", "dev"], env);
+    const initial = await prepare();
+    assert(initial.success, initial.stderr);
+    const snapshot = dir + "/server/.state/gwa-test-policy.json";
+    const before = await Deno.readTextFile(snapshot);
+    for (
+      const [file, key, invalid] of [
+        ["server", "capacity", "0"],
+        ["server", "enabled", '"yes"'],
+        ["server", "provider", '"unknown"'],
+        ["database", "timeout_seconds", "0"],
+        ["database", "name", '"bad-name"'],
+        ["database", "seed", '"../escape"'],
+        ["database", "definition_order", '["tables", "tables"]'],
+        ["server", "log_format", '"other"'],
+        ["database", "version", '"latest"'],
+      ]
+    ) {
+      const path = dir + "/server/config/" + file + ".toml";
+      const source = await Deno.readTextFile(path);
+      await Deno.writeTextFile(
+        path,
+        source.replace(new RegExp("^" + key + " = .*", "m"), key + " = " + invalid),
+      );
+      const result = await prepare();
+      assert(!result.success && result.stderr.includes(file + ".toml"), result.stderr);
+      const observed = await just(dir, ["_state", "dev"], env);
+      assert(observed.success, observed.stderr);
+      equal(await Deno.readTextFile(snapshot), before);
+      await Deno.writeTextFile(path, source);
+    }
+    for (const [file, misplaced] of [["server", "[database]"], ["database", "[services]"]]) {
+      const path = dir + "/server/config/" + file + ".toml";
+      const source = await Deno.readTextFile(path);
+      await Deno.writeTextFile(path, source + "\n" + misplaced + "\n");
+      const result = await prepare();
+      assert(!result.success && result.stderr.includes("unknown key"), result.stderr);
+      await Deno.writeTextFile(path, source);
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });

@@ -1,13 +1,13 @@
-// serve.ts: production. Serves every app's build and the API on one origin, from deploy.toml:
+// serve.ts: local production preview. Serves every app's build and the API on one origin, from deploy.toml:
 //   /<app>/*  → build/<app>/<version>/spa/ (its files, else its index.html: SPA routes)
-//   /api/*    → deploy.toml `api`, without the /api prefix (HTTP and WebSockets)
+//   /api/*    → deploy.toml dev.http, without the /api prefix (HTTP and WebSockets)
 //   /         → the first app;  /<app> → /<app>/;  anything else → 404
-// It listens on 127.0.0.1: a tunnel (Cloudflare) or any TLS proxy in front makes it
-// https://<host>.<domain>. Run it with `just serve` (or `just preview`: build, then serve).
+// Run with `just serve` or `just preview`. On the Pi, Caddy implements these routes.
 // In dev there is nothing to serve: each app is its own `vite dev` (`just run`).
 import { serveDir, serveFile } from "@std/http/file-server";
 import {
 	API_PREFIX,
+	upstream,
 	APPS_DIR,
 	type Deploy,
 	loadDeploy,
@@ -30,7 +30,7 @@ const text = (status: number, body: string, headers: HeadersInit = {}) =>
 export function createHandler(
 	deploy: Deploy,
 	builds: Builds,
-	api = deploy.api,
+	api = upstream(deploy.dev),
 ) {
 	return (request: Request): Promise<Response> | Response => {
 		const url = new URL(request.url);
@@ -133,7 +133,13 @@ async function serveBuild(
 	});
 	const pathname = new URL(request.url).pathname;
 	// A missing file (/react/old-chunk.js) is a 404, not the page: only routes fall back to it.
-	if (response.status === 404 && /\.[a-z0-9]+$/i.test(pathname))
+	if (
+		response.status === 404 &&
+		(HASHED.test(pathname) ||
+			(/\.[a-z0-9]+$/i.test(pathname) &&
+				!request.headers.get("accept")?.includes("text/html")) ||
+			pathname === `${urlRoot}/version.json`)
+	)
 		return text(404, `not found: ${pathname}`);
 	if (response.status === 404)
 		response = await serveFile(request, `${dir}/index.html`);
@@ -178,5 +184,5 @@ if (import.meta.main) {
 	const origin = `http://127.0.0.1:${port}`;
 	console.log(`\nGWA serve (production builds): ${origin}/`);
 	for (const { name } of deploy.apps) console.log(`  ${origin}/${name}/`);
-	console.log(`  ${origin}${API_PREFIX}/*  → ${deploy.api}\n`);
+	console.log(`  ${origin}${API_PREFIX}/*  → ${upstream(deploy.dev)}\n`);
 }

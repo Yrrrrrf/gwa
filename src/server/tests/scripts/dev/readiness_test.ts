@@ -11,12 +11,12 @@ for (const mode of ["eventually-ready", "unhealthy", "deadline"] as const) {
       return Response.json({ ready }, { status: ready ? 200 : 503 });
     });
     try {
-      const config = `${dir}/config/database.toml`;
+      const config = `${dir}/server/config/database.toml`;
       await Deno.writeTextFile(
         config,
         (await Deno.readTextFile(config))
-          .replace("readiness_timeout_seconds = 60", "readiness_timeout_seconds = 1")
-          .replace("readiness_delay_ms = 500", "readiness_delay_ms = 50"),
+          .replace("timeout_seconds = 60", "timeout_seconds = 1")
+          .replace("delay_ms = 500", "delay_ms = 50"),
       );
       await Deno.mkdir(`${dir}/bin`);
       const podman = `${dir}/bin/podman`;

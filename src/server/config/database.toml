@@ -1,10 +1,18 @@
 [database]
-namespace = "gwa"
-database = "main"
-bind = "0.0.0.0:8000"
-path = "surrealkv:/data/gwa"
-user = "root"
-password_env = "GWA_DB_PASSWORD"
+name = "main"
+version = "3.3.0"
+engine = "surrealkv"
+
+[schema]
 definition_order = ["tables", "fields", "indexes", "functions", "events", "access"]
-readiness_timeout_seconds = 60
-readiness_delay_ms = 500
+
+[readiness]
+timeout_seconds = 60
+delay_ms = 500
+
+[dev]
+# Each profile defaults to upgrade. Set data_policy = "reset" only for disposable data.
+seed = "development"
+
+[prod]
+seed = ""

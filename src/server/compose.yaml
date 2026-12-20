@@ -12,7 +12,6 @@ services:
       dockerfile: db/db.Dockerfile
       args:
         DB_VERSION: ${GWA_DB_VERSION}
-        NU_VERSION: ${GWA_NU_VERSION}
     container_name: ${GWA_PROJECT}-db
     command: ["start", "--deny-guests", "--bind", "${GWA_DB_BIND}", "--user", "${GWA_DB_USER}", "--pass", "${GWA_DB_PASSWORD}", "${GWA_DB_PATH}"]
     environment:

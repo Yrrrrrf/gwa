@@ -1,154 +1,222 @@
-# Architecture
+# GWA architecture
 
-GWA is a template for a project made of **several web apps and one server**. Each app is
-its own SPA (Svelte, React and Vue here) built on one shared SDK. The server is a Rust
-engine with SurrealDB behind it. One file, `src/client/web/src/deploy.toml`, says where
-everything lives, in dev and in production.
+A **product** is one installation of GWA. It has a public hostname, one or more
+independently built web apps, a Rust engine and a private SurrealDB instance.
+[**src/deploy.toml**](src/deploy.toml) defines the product. Start there to change
+its name, ports or apps. Server and database policy live in the two files below.
 
-```
-template/
-├── src/client/web/            the web client (Deno, Vite+, just + nushell)
-│   ├── src/deploy.toml        ← where every app and the API live: the one source of truth
-│   ├── src/apps/<name>/       one app per folder (svelte, react, vue), each its own build
-│   ├── src/sdk/               shared by every app: core, api, state, ui
-│   ├── src/config/            Vite factory (app.config.ts), deploy.toml (deploy.ts),
-│   │                          production server (serve.ts), tooling configs
-│   └── build/<app>/<version>/spa/   what `just build` produces
-├── src/server/                the server: Rust engine (engine/), SurrealDB (db/), config/,
-│                              compose.yaml (Podman pods), tests/
-└── src/client/rs/             native client experiments (dioxus, gpui), outside this flow
-```
+The current template ships SvelteKit, React and Vue apps. They share an SDK and
+reach the engine through `/api`. **The engine has no database client yet.** The
+server scripts initialize and migrate SurrealDB separately. This distinction
+matters when interpreting readiness and deciding where data persists.
 
-## Where things live: `deploy.toml`
+## How a request travels
 
-```toml
-domain = "yrrrrrf.dev"
-host = "gwa"                    # production: https://gwa.yrrrrrf.dev
-api = "http://127.0.0.1:8080"   # where this machine's server listens
-
-[apps]                          # name = dev port; the path is always /<name>/
-svelte = 5173
-react = 5174
-vue = 5175
+```mermaid
+flowchart LR
+    Browser["Web app + SDK"]
+    Browser -->|"Development"| Vite["Vite per app"]
+    Browser -->|"Local preview"| Preview["Deno preview"]
+    Browser -->|"Pi deployment"| Tunnel["Cloudflare Tunnel"]
+    Tunnel --> Caddy["Caddy"]
+    Caddy -->|"/app-name/"| Static["Static SPA builds"]
+    Vite -->|"/api/*"| Dev["Dev engine"]
+    Preview -->|"/api/*"| Dev
+    Caddy -->|"/api/*"| Prod["Prod engine"]
+    Scripts["Server lifecycle scripts"] -->|"Schema, migrations, seeds"| DB["SurrealDB"]
 ```
 
-|            | an app                              | the API                                  |
-| ---------- | ----------------------------------- | ---------------------------------------- |
-| dev        | `http://localhost:<port>/<name>/`   | `/api/*` on every app's port → `api`     |
-| production | `https://<host>.<domain>/<name>/`   | `https://<host>.<domain>/api/*` → `api`  |
+The proxies remove `/api` exactly once. For example, a React page calls
+`/api/health` on its own origin. The proxy forwards `GET /health` to the engine.
+The same rule maps `/api/ws` to `/ws` for WebSocket upgrades. The browser never
+needs the engine's private address.
 
-Every app is served at `/<name>/` in both: only the origin in front changes. `/api` always
-loses its prefix on the way (`/api/health` reaches the server's `/health`), which is why no
-server route may start with `/api`. The app name `api` is reserved, and `/` goes to the first
-app in `[apps]`.
+| Environment | React page with the current manifest | HTTP upstream |
+| --- | --- | --- |
+| Development on g14 | `http://localhost:5174/react/` | `127.0.0.1:8080` |
+| Local preview | `http://127.0.0.1:4173/react/` | `127.0.0.1:8080` |
+| Configured Pi target | `https://gwa.yrrrrrf.dev/react/` | `127.0.0.1:8380` |
 
-Both sides read and validate this file: the client in `src/config/deploy.ts`, the server in
-`src/server/scripts/_shared.just`, which derives its public origin and production CORS
-(`https://<host>.<domain>`) from it. Nothing else holds an address.
+Preview and Pi routing redirect `/` to the first listed app and `/<name>` to
+`/<name>/`. The Pi row describes the generated configuration. It does not imply
+that the hostname is live.
 
-## Dev: one Vite per app
+## Configuration ownership
 
-```
-browser ──▶ localhost:5174/react/ ──▶ vite dev (react)
-                       └── /api/* ──▶ Vite proxy ──▶ 127.0.0.1:8080 (server)
-browser ──▶ localhost:5175/vue/   ──▶ vite dev (vue)  …same /api proxy
-```
+| Authoritative input | What it controls |
+| --- | --- |
+| [Product manifest](src/deploy.toml) | `host`, `domain`, ordered apps, published dev and prod ports and optional LAN binding |
+| [Web app manifests](src/client/web/src/apps/) | Each app's package name, version and dependencies |
+| [Server policy](src/server/config/server.toml) | Request limits, workers, services, providers, logging and restart behavior |
+| [Database policy](src/server/config/database.toml) | Database name, SurrealDB version, storage engine, schema order, readiness, seeds and migration policy |
+| [Runtime environment](src/server/.env.example) | Production API token and database password |
+| [Protobuf contracts](src/server/contracts/) | Service messages and the generic gRPC interface |
+| [SurrealQL](src/server/db/) | Database baseline, migration history, seed data and lifecycle queries |
+| Companion NixOS repository | Machine configuration, tunnel, Caddy, deployment directories and host-wide collision checks |
 
-`just run react` (or `just run` and pick from a list) is plain `vite dev` in the foreground,
-one terminal per app. `src/config/app.config.ts` gives each app, from `deploy.toml`:
+[Shared validation](src/config/deploy.ts) rejects unknown settings, invalid
+names, the reserved app name `api` and conflicting ports. App ports share the
+development port space with HTTP, gRPC and SurrealDB. Production ports are
+checked separately because the target can be another machine.
 
-- its **base** `/<name>/` and its **port** (strict: the other apps link to exactly that port);
-- the **`/api` proxy**, so the SDK calls `/api` on its own origin: no CORS, no URLs in code;
-- **`__GWA__`**, a build constant read by `@sdk/core` `gwa()`: every app's name, port, path
-  and logo, and whether this is dev;
-- **`<base>version.json`** (`{name, version}`), how other apps see that this one is up.
+The same manifest reaches three consumers.
 
-Each app shows a button per other app (`@sdk/ui` `AppSwitcher`): its logo and a green dot
-when its `version.json` answers, plus a dot for the API (`/health`, then `/ready`). In dev
-the button links to `<this page's host>:<port>/<name>/`, so it also works from a phone on
-the LAN. Different ports are different browser origins: apps share cookies, not storage.
+1. **Web builds** use the [web adapter](src/client/web/src/config/deploy.ts) to
+   verify each app's directory, package name and logo. Vite injects public app
+   metadata and the API prefix into the bundle as `__GWA__`.
+2. **Server startup** uses the [Deno resolver](src/config/resolve.ts) and
+   [Nushell recipes](src/server/scripts/_shared.just) to combine product settings
+   with [server policy](src/config/server.ts), [database policy](src/config/database.ts)
+   and runtime credentials. Only the server reads the two policy files. Internal
+   container ports stay fixed when published ports change.
+3. **Pi registration** uses `just pi-manifest` to export a nonsecret JSON record
+   for NixOS. Regenerate it when the hostname, app list or production ports change.
 
-## Production: one origin
+Keep credentials out of the manifest and browser code. The generated
+`src/server/.state/<project>.json` contains credentials and has mode `0600`.
+The engine receives a narrower TOML file through a read-only mount. Treat both
+files as generated state.
 
-```
-browser ──▶ https://gwa.yrrrrrf.dev ──▶ tunnel (TLS) ──▶ 127.0.0.1:4173  `just serve`
-                                                          ├── /<app>/* → build/<app>/<version>/spa/
-                                                          └── /api/*   → 127.0.0.1:8080 (server)
-```
+### Identity and isolation
 
-`just build` builds every app into `build/<app>/<version>/spa/`, with `dev: false` in its
-`__GWA__`, so links between apps are plain paths. `just serve` (`src/config/serve.ts`) is
-the production web server:
+The project name is `<host>-<profile>`. For the current production profile,
+Podman uses `gwa-prod-engine`, `gwa-prod-db` and `gwa-prod-network`. Separate
+volumes named `gwa-prod-database` and `gwa-prod-artifacts` retain data across
+ordinary stops. The database namespace derives from `host` with hyphens replaced
+by underscores.
 
-- each app's files, with SPA routes falling back to its `index.html` (a missing file is a 404);
-- `/` → the first app and `/<app>` → `/<app>/` (308);
-- a year of cache for hashed files (`assets/`, `_app/immutable/`), `no-cache` for the rest;
-- `/api/*`, HTTP and WebSockets, to the server without the prefix and without the browser's
-  `Origin` (same origin for the browser, so CORS never applies).
+**Stop the old stack before changing `host`.** A rename selects new resources.
+It leaves the previous volumes in place and does not copy their contents.
+Changing only `domain` preserves storage identity.
 
-It listens on `127.0.0.1:4173` (`GWA_SERVE_PORT`). TLS comes from what is in front (a
-Cloudflare tunnel, or any TLS proxy). `just preview` is `just build` then `just serve`.
-Each app builds and deploys on its own: replacing one `build/<app>/` changes nothing else.
+Production publishes all three server ports on loopback. Development defaults
+to loopback too. Setting `dev.bind` to a private IPv4 address exposes HTTP,
+gRPC **and the database** on that interface. Container listener addresses
+remain independent of published host ports.
 
-## The client
+## Web apps and SDK
 
-- **Apps** (`src/apps/<name>/`): a `deno.json` (`@apps/<name>`, its version), a
-  `vite.config.*` calling `defineGWA`, its logo at `src/lib/assets/<name>.svg`, and a
-  `#lib` barrel re-exporting what it uses from the SDK.
-- **SDK** (`src/sdk/`):
-  - `core`: `gwa()`, `selfApp()`, `otherApps()`, `appUrl()`, `probeApp()`;
-  - `api`: `createClient()` for the server (`/health`, `/ready`, `/operations`, `/ws`),
-    always at `<page origin>/api`;
-  - `state`: Svelte stores;
-  - `ui`: Svelte components (`Counter`, `Icon`, `AppSwitcher`), with React and Vue bridges.
-- **No `package.json`**: everything resolves through `src/deno.json` (workspace) and the
-  Vite aliases. Recipes pass `--config src/deno.json`.
-- **SvelteKit** takes its base as `paths.base` and writes `.svelte-kit/` in its own folder
-  (`outDir`), wherever the config is loaded from.
+[The Vite factory](src/client/web/src/config/app.config.ts) sets each app's base
+path, strict dev port, proxy, SDK aliases and build output. SvelteKit also uses
+that base for its static adapter. Each app produces
+`src/client/web/build/<name>/<version>/spa/` and publishes `version.json`.
 
-## The server
+| SDK module | Responsibility |
+| --- | --- |
+| [core](src/client/web/src/sdk/core/) | Read app metadata, calculate navigation URLs and probe app versions |
+| [api](src/client/web/src/sdk/api/) | Resolve HTTP and WebSocket endpoints, invoke operations, send RPC messages and construct artifact URLs |
+| [state](src/client/web/src/sdk/state/) | Hold client-side state, including the current user and role |
+| [ui](src/client/web/src/sdk/ui/) | Provide shared components and framework bridges, including the app switcher |
 
-The Rust engine (`src/server/engine/`) serves HTTP on 8080 (`/health`, `/ready`,
-`/operations`, `/operations/{service}/{operation}`, `/rpc`, `/ws`, `/artifacts/{id}`) and gRPC
-on 50051, from the protobuf contracts in `config/contracts/`. SurrealDB holds the data
-(`db/`: definitions, migrations, seeds). `just run` in `src/server/` starts both as Podman
-pods from `compose.yaml`. Profiles (`config/profiles/dev.toml`, `prod.toml`) set the rest;
-secrets come from the environment (`config/env.example`). See `src/server/README.md`.
+The app switcher links across ports during development and uses relative paths
+in production. Apps on one origin share browser storage. Group apps with the
+same trust requirements and rebuild them together after navigation changes.
 
-## Commands (web client, from `src/client/web/`)
+With the companion CLI, `gwa new-app notes` copies the Svelte starter and asks
+the resolver for the next free dev port. Use `--port` to select one explicitly.
+The `--local` option creates an unregistered draft under
+`src/client/web/src/drafts/`, outside the build matrix.
 
-| command          | does                                                              |
-| ---------------- | ----------------------------------------------------------------- |
-| `just run [app]` | `vite dev` for one app on its port (no name: pick from a list)    |
-| `just build`     | every app → `build/<app>/<version>/spa/`                          |
-| `just serve`     | production: the builds and `/api` on one origin                   |
-| `just preview`   | build, then serve                                                 |
-| `just ci`        | format, lint, types, tests                                        |
-| `just prepare`   | clean caches and lockfiles, reinstall, sync SvelteKit             |
+## Engine and persistence
 
-## Checks
+[The Rust entry point](src/server/engine/src/main.rs) starts Axum, Tonic and a
+bounded worker. HTTP, JSON-RPC, WebSocket and gRPC adapters dispatch through a
+shared [context](src/server/engine/src/shared/context.rs) and
+[operation registry](src/server/engine/src/service/mod.rs).
 
-`just ci` runs every check. The two sides agree because both test the same file:
+| Engine route or operation | Current behavior |
+| --- | --- |
+| `GET /health` | Reports that the HTTP process is alive |
+| `GET /ready` | Reports engine readiness. It does not probe SurrealDB. |
+| `GET /operations` | Lists enabled operations for an authenticated caller |
+| `POST /operations/{service}/{operation}` | Invokes a registered operation with a JSON payload |
+| `POST /rpc` and `/ws` | Carry JSON-RPC over HTTP and WebSockets |
+| `notify.send` | Writes a notification file by default, with an optional webhook provider |
+| `report.generate` and `GET /artifacts/{id}` | Generate text or HTML reports and retrieve them as authenticated downloads |
+| `system.enqueue` and `system.job` | Queue work and inspect in-memory job state. Jobs disappear on restart. |
 
-- `src/config/deploy.test.ts`: every `deploy.toml` mistake, each app's folder, name and
-  logo, the production routes, what each app is told.
-- `src/config/serve.test.ts`: production over fake builds and a fake API (fallback,
-  redirects, cache, `/api` prefix and `Origin`, WebSockets, a down API).
-- `src/sdk/*`: `gwa()`, `appUrl()`, `probeApp()`, and the API client against `deploy.toml`'s
-  real origins.
-- Each app's test: it is told its own name, path and logo, never another app's.
-- Server (`src/server/tests/`): the same `deploy.toml` mistakes refused, its public origin
-  and CORS derived from it, and `api` matching its default HTTP port; a Rust test checks
-  nothing answers under `/api`.
+The public probes require no credentials. Protected HTTP routes use a shared
+bearer token. WebSockets authenticate in the first message. The browser's role
+store provides UI state only. **Per-user sessions and authorization are still
+pending.** Keep the machine token out of web bundles.
 
-## Adding an app
+To add a backend capability, define its contract, implement the
+[operation trait](src/server/engine/src/service/operation.rs) and register it
+once. [The Rust build script](src/server/engine/build.rs) generates protobuf
+types. The TypeScript SDK currently exposes generic calls.
 
-1. `gwa new-app <name>` (from `src/client/web/`) copies an app folder.
-2. Add `<name> = <free port>` to `[apps]` in `deploy.toml`.
-3. `just run <name>`; it appears in every app's buttons, and `just build` builds it.
+### Server lifecycle
 
-## Conventions
+[The foreground runner](src/server/scripts/runtime.ts) owns the development
+session. [Compose](src/server/compose.yaml) runs the database and engine in
+separate Podman pods on a shared, project-specific network.
 
-- `deploy.toml` holds addresses only: no secrets (`VITE_*` and `__GWA__` end up public).
-- No CI workflows and no tracked lockfiles in this repository.
-- Notes on what is still open: `NEXT.md`.
+1. Resolve the project name and acquire its session lock. Check for existing
+   containers, write the runtime configuration and build the images.
+2. Start SurrealDB and wait for its health check.
+3. Initialize an empty database or verify the migration ledger and apply pending
+   migrations. Development seeds run on initialization. Production has no seed.
+4. Start the engine, wait for readiness and monitor both workloads.
+5. On shutdown or if either workload exits or becomes unhealthy, stop both
+   workloads and retain the volumes.
+
+The [migration recipes](src/server/scripts/deploy.just) use a database lock,
+checksums and transactional migration records. Once a baseline has been
+applied, add an incremental migration for schema changes. Editing applied
+history causes verification to fail. See the [server guide](src/server/README.md)
+for ownership, recovery and reset behavior.
+
+## Running and checking the template
+
+Run commands from the template root. Use separate terminals for each foreground
+process. The [Nix development shell](flake.nix) provides the toolchain.
+
+| Command | Purpose |
+| --- | --- |
+| `just prepare` | Install dependencies, sync SvelteKit and validate the development stack configuration |
+| `just server::run` | Start the development database and engine |
+| `just run react` | Start one app. Substitute another registered name or omit it for the picker. |
+| `just client::preview` | Build and serve all SPAs through [Deno preview](src/client/web/src/config/serve.ts) against the dev engine |
+| `just server::stop` | Stop the development stack and retain its volumes |
+| `just ci` | Run formatting, lint, type checks, web tests, Rust unit tests, Podman integration tests and contract checks |
+| `just server::ci` | Run server checks including Cargo and Deno dependency audits |
+
+Disposable integration tests use separate projects and temporary ports. They
+enable both built-in services and the file notification provider so the suite
+can exercise every implementation regardless of the product's service switches.
+
+## Deployment from g14 to rpi5
+
+The g14 workstation builds static assets and prepares the product configuration.
+The Pi target uses Cloudflare Tunnel and Caddy on `127.0.0.1:8080`. Caddy serves
+the SPAs and proxies HTTP and WebSockets to the engine. The database and gRPC
+listeners have no public routes.
+
+| Root command | Output and destination |
+| --- | --- |
+| `just pi-manifest` | JSON for `/etc/nixos/src/host/rpi5/products/<host>.json` |
+| `just client::build` | Each versioned SPA directory goes to `/srv/www/<host>-<name>/` |
+| `just server-bundle` | Extract `build/server.tar.gz` into a fresh staging directory and transfer the tree to `/srv/apps/<host>/` |
+
+The companion `apps.nix` checks ports, hostnames and static directory collisions.
+Include the generated record in the Nix flake and remove any matching legacy
+entry during migration. Review the generated routes with `homelab apps`.
+Existing separate-host registrations remain active until explicitly migrated.
+
+The server archive contains source, lockfiles, `deploy.toml`, `config/` and
+`server/`. It excludes local `.env` files and runtime state. The included dev
+profile still contains development defaults. Provision `GWA_API_TOKEN` and
+`GWA_DB_PASSWORD` separately on the Pi. Production requires explicit values
+of at least 24 characters and rejects the corresponding development defaults.
+
+Run the [server deployment recipes](src/server/scripts/deploy.just) from
+`/srv/apps/<host>/server/`. Use `just deploy initialize` for an empty database
+and `just deploy upgrade` for an existing installation. Both run the server
+build and CI checks on the target, which needs an ARM64 toolchain. Back up
+persistent data before upgrading. The recipe stops the engine before applying
+migrations, so plan for downtime.
+
+**Remote activation is manual.** The root deployment commands do not switch a
+live release. ARM64 operation, supervision, reboot recovery, backup restoration
+and rollback still need verification on the Pi. See [NEXT.md](NEXT.md) for the
+remaining work.

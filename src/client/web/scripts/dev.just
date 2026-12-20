@@ -4,7 +4,7 @@
 [group('dev')]
 [script]
 run app="":
-    let apps = (open src/deploy.toml | get apps | columns)
+    let apps = (^deno run --no-config --allow-read ../../config/resolve.ts apps | from json)
     # No name: pick one (Esc cancels). The list is deploy.toml's [apps], in its order.
     let app = if ('{{ app }}' | is-empty) {
         try { ^gum choose --header 'Run which app?' ...$apps } catch { exit 0 }
@@ -15,13 +15,13 @@ run app="":
     cd $"src/apps/($app)"
     ^deno run -A --config {{ DENO_CONFIG }} npm:vite dev
 
-[doc('Prune all node_modules, .svelte-kit, .vite, .fallow, deno.lock, build/, dist/, paraglide')]
+[doc('Prune all node_modules, .svelte-kit, .vite, .fallow, build/, dist/, paraglide')]
 [group('dev')]
 [positional-arguments]
 prune *flags:
-    ^{{ CLI }} rm --glob '**/node_modules' '**/.svelte-kit' '**/.vite' '**/.fallow' '**/build' '**/dist' '**/paraglide' '**/deno.lock'  '**/.svelte-check' {{ flags }}
+    ^{{ CLI }} rm --glob '**/node_modules' '**/.svelte-kit' '**/.vite' '**/.fallow' '**/build' '**/dist' '**/paraglide' '**/.svelte-check' {{ flags }}
 
-[doc('Purge caches & lockfiles, reinstall deps, resync generated code')]
+[doc('Purge caches, reinstall deps, resync generated code')]
 [group('dev')]
 [positional-arguments]
 prepare *flags: (prune flags)

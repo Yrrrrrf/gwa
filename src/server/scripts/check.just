@@ -15,7 +15,7 @@ types:
 contracts:
     just _exec exec --title 'CONTRACTS' -- deno test --config tests/deno.json --frozen --allow-read --allow-write=.state --allow-run --allow-env --allow-net=127.0.0.1 tests/engine/shared tests/scripts
 audit:
-    just _exec exec --title 'CARGO AUDIT' -- cargo audit --file engine/Cargo.lock
+    just _exec exec --title 'CARGO AUDIT' -- cargo-audit audit --file engine/Cargo.lock
     just _exec exec --title 'DENO AUDIT' --cwd tests -- deno audit --frozen
 check: fmt-check lint types contracts audit
 # Tests finish before checks; build follows CI without recursive test/build dependencies.

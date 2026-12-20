@@ -1,5 +1,5 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { type Deploy, parseDeploy } from "./deploy.ts";
+import { parseDeploy } from "./deploy.ts";
 import { createHandler } from "./serve.ts";
 
 // A fake API on a free port: it records what reaches it and echoes on WebSockets.
@@ -39,16 +39,7 @@ function fakeApi() {
 	};
 }
 
-const deployWith = (api: string): Deploy =>
-	parseDeploy(`domain = "example.com"
-host = "shop"
-api = "${api}"
-[apps]
-web = 5173
-admin = 5174
-docs = 5175
-`);
-
+import { VALID } from "./fixture.ts";
 /** <root>/<app>/: what build/<app>/<version>/spa/ holds (docs is not built). */
 function fakeBuilds(): string {
 	const root = Deno.makeTempDirSync();
@@ -78,7 +69,11 @@ async function withServer(
 	const root = fakeBuilds();
 	const server = Deno.serve(
 		{ hostname: "127.0.0.1", port: 0, onListen: () => {} },
-		createHandler(deployWith(api.origin), (name) => `${root}/${name}`),
+		createHandler(
+			parseDeploy(VALID + "docs = 5175\n"),
+			(name) => `${root}/${name}`,
+			api.origin,
+		),
 	);
 	try {
 		await test(`http://127.0.0.1:${server.addr.port}`, api);
@@ -111,6 +106,9 @@ Deno.test("serve - each app at /<name>/: files, SPA routes, redirects, cache hea
 		const bare = await get("/admin");
 		assertEquals([bare.status, bare.headers.get("location")], [308, "/admin/"]);
 
+		const navigation = { headers: { Accept: "text/html" } };
+		assertEquals((await get("/web/users/jane.doe", navigation)).status, 200);
+		assertEquals((await get("/web/assets/stale.js", navigation)).status, 404);
 		const page = await get("/admin/");
 		assertStringIncludes(page.body, "<p>admin</p>");
 		assertEquals(page.headers.get("cache-control"), "no-cache");

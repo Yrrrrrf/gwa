@@ -6,6 +6,7 @@
 
 # lock files (from various package managers)
 *.lock
+!/flake.lock
 
 # project generated files
 # client

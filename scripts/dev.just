@@ -1,7 +1,7 @@
-# Server stack components are started individually in development mode (e.g. `just server::db::run`, `just server::engine::run`, etc.).
-[doc('Run development environment')]
+# Run the server separately with `just server::run`.
+[doc('Run a web app (use server::run for the backend)')]
 [group('dev')]
-run: client::run
+run app="": (client::run app)
 
 [doc('Build all namespaces')]
 [group('dev')]

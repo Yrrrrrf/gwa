@@ -31,13 +31,13 @@ Deno.test("ensure initializes once, upgrades retained data, rejects drift and pr
     equal((await query("SELECT * FROM migration_lock:active;"))[0].result[0].owner, "other-runner");
     await query('DELETE migration_lock:active WHERE owner = "other-runner";');
 
-    const baseline = `${dir}/db/definitions/tables/domain.surql`;
+    const baseline = `${dir}/server/db/definitions/tables/domain.surql`;
     const original = await Deno.readTextFile(baseline);
     await Deno.writeTextFile(baseline, `${original}\n-- modified applied baseline\n`);
     assert(!(await just(dir, ["_db", "ensure", "dev"], env)).success);
     await Deno.writeTextFile(baseline, original);
 
-    const broken = `${dir}/db/migrations/9999-failed.surql`;
+    const broken = `${dir}/server/db/migrations/9999-failed.surql`;
     await Deno.writeTextFile(
       broken,
       'UPDATE item:fixture SET title = "Must roll back"; THROW "intentional migration failure";',

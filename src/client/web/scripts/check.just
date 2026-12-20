@@ -8,7 +8,7 @@ fmt:
 [doc('Lint workspace (oxlint)')]
 [group('check')]
 lint:
-    -^{{ EXEC }}oxlint -c src/config/oxlintrc.json .
+    ^{{ EXEC }}oxlint -c src/config/oxlintrc.json .
 
 [doc('Audit all code namespaces')]
 [group('check')]

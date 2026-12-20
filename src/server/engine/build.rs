@@ -1,6 +1,6 @@
 use std::{env, fs, path::PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let root = PathBuf::from("../config/contracts");
+    let root = PathBuf::from("../contracts");
     let mut protos = Vec::new();
     for dir in fs::read_dir(&root)? {
         for entry in fs::read_dir(dir?.path())? {

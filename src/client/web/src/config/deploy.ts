@@ -8,94 +8,25 @@ const { existsSync, readFileSync } = (await import(FS)) as {
 	readFileSync(path: URL, encoding: "utf8"): string;
 };
 
-/** web/src/deploy.toml: where every app lives (shared with the server). */
-export const DEPLOY_FILE = new URL("../deploy.toml", import.meta.url);
-/** web/src/apps/: one folder per app, named as in deploy.toml. */
+import {
+	API_PREFIX,
+	DEPLOY_FILE,
+	type App,
+	type Deploy,
+	fail,
+	validateDeploy,
+} from "../../../../config/deploy.ts";
+export {
+	API_PREFIX,
+	DEPLOY_FILE,
+	publicOrigin,
+	upstream,
+	type App,
+	type Deploy,
+} from "../../../../config/deploy.ts";
 export const APPS_DIR = new URL("../apps/", import.meta.url);
-
-export interface App {
-	readonly name: string;
-	/** Its `vite dev` port: http://localhost:<port>/<name>/ */
-	readonly port: number;
-}
-
-export interface Deploy {
-	readonly domain: string;
-	/** The public host: https://<host>.<domain> */
-	readonly host: string;
-	/** Where this machine's server listens (no trailing slash): /api goes there. */
-	readonly api: string;
-	/** Every app, in button order; "/" goes to the first. */
-	readonly apps: readonly App[];
-}
-
-/** The path prefix the server owns: never an app name. */
-export const API_PREFIX = "/api";
-const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/; // one DNS label, also a safe URL segment
-const DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
-const KEYS = ["domain", "host", "api", "apps"];
-
-function fail(message: string): never {
-	throw new Error(`${DEPLOY_FILE.pathname}: ${message}`);
-}
-
-const isPort = (value: unknown): value is number =>
-	Number.isInteger(value) &&
-	(value as number) >= 1 &&
-	(value as number) <= 65535;
-
-/** Validates deploy.toml text: keys, names, ports and the API address. */
-export function parseDeploy(text: string): Deploy {
-	const raw = parse(text) as Record<string, unknown>;
-	for (const key of Object.keys(raw))
-		if (!KEYS.includes(key))
-			fail(`unknown key ${key} (allowed: ${KEYS.join(", ")})`);
-	const { domain, host, api, apps } = raw;
-
-	if (typeof domain !== "string" || !DOMAIN.test(domain))
-		fail(`domain must be a domain name (got ${JSON.stringify(domain)})`);
-	if (typeof host !== "string" || !LABEL.test(host))
-		fail(`host must be a subdomain label (got ${JSON.stringify(host)})`);
-	const apiUrl =
-		typeof api === "string" && URL.canParse(api) ? new URL(api) : undefined;
-	if (
-		!apiUrl ||
-		!["http:", "https:"].includes(apiUrl.protocol) ||
-		apiUrl.search ||
-		apiUrl.hash
-	)
-		fail("api must be an http(s) URL without query or fragment");
-
-	if (
-		typeof apps !== "object" ||
-		apps === null ||
-		Array.isArray(apps) ||
-		!Object.keys(apps).length
-	)
-		fail("[apps] must list at least one app: name = dev port");
-	const list = Object.entries(apps).map(([name, port]) => {
-		if (!LABEL.test(name))
-			fail(`apps: "${name}" must be a lowercase name (a-z, 0-9, -)`);
-		if (`/${name}` === API_PREFIX)
-			fail(`apps: "${name}" is reserved for the server (${API_PREFIX}/*)`);
-		if (!isPort(port))
-			fail(
-				`apps.${name} must be its dev port (1-65535), got ${JSON.stringify(port)}`,
-			);
-		return { name, port };
-	});
-	// Two dev servers cannot share a port, nor take the server's.
-	const apiPort = Number(
-		apiUrl.port || (apiUrl.protocol === "https:" ? 443 : 80),
-	);
-	const taken = new Map<number, string>([[apiPort, "api"]]);
-	for (const { name, port } of list) {
-		if (taken.has(port))
-			fail(`apps.${name}: port ${port} is already used by ${taken.get(port)}`);
-		taken.set(port, name);
-	}
-	return { domain, host, api: apiUrl.href.replace(/\/+$/, ""), apps: list };
-}
+export const parseDeploy = (text: string): Deploy =>
+	validateDeploy(parse(text));
 
 /** Checks every listed app against apps/: its folder, its deno.json name and its logo. */
 export function checkApps(deploy: Deploy, appsDir: URL = APPS_DIR): Deploy {
@@ -119,10 +50,6 @@ export function checkApps(deploy: Deploy, appsDir: URL = APPS_DIR): Deploy {
 /** Reads and validates the real deploy.toml, apps included. */
 export const loadDeploy = (): Deploy =>
 	checkApps(parseDeploy(readFileSync(DEPLOY_FILE, "utf8")));
-
-/** https://<host>.<domain>: the public origin. */
-export const publicOrigin = (deploy: Deploy) =>
-	`https://${deploy.host}.${deploy.domain}`;
 
 /** One app from deploy.toml, or a clear error naming the file. */
 export function findApp(deploy: Deploy, name: string): App {

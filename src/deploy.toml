@@ -1,0 +1,22 @@
+# One product per installation. Changing host selects a different set of volumes.
+host = "gwa"
+domain = "yrrrrrf.dev"
+
+# Frontends share https://<host>.<domain>/<name>/ and /api. The first app owns /.
+[apps]
+svelte = 5173
+react = 5174
+vue = 5175
+
+# Published loopback ports. Vite and local preview use dev.http.
+[dev]
+# bind = "192.168.1.20" # Optional LAN development. Publishes all three ports.
+http = 8080
+grpc = 50051
+db = 8000
+
+# Allocate a unique set on the Pi. Caddy uses 8080, OpenHaus 81xx, Yessyfy 82xx.
+[prod]
+http = 8380
+grpc = 53051
+db = 8300

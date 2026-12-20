@@ -11,12 +11,12 @@ ci *flags: (test flags) (check flags)
 build *flags:
     ^{{ CLI }} exec {{ flags }} --title BUILD --select all --cwd 'src/apps/*' -- {{ EXEC }}vite build
 
-[doc('Serve the builds and /api on one origin: production, behind a tunnel that adds TLS (GWA_SERVE_PORT, default 4173)')]
+[doc('Preview static builds and /api locally (GWA_SERVE_PORT, default 4173)')]
 [group('deploy')]
 serve:
     @^deno run -A --config {{ DENO_CONFIG }} src/config/serve.ts
 
-[doc('Build, then serve the builds exactly as production does')]
+[doc('Build, then preview all applications locally')]
 [group('deploy')]
 [positional-arguments]
 preview *flags: (build flags) serve
@@ -25,6 +25,6 @@ preview *flags: (build flags) serve
 [doc('Publish build release')]
 [group('deploy')]
 publish: ci build
-    @echo "✓ Published release successfully"
+    error make {msg: "No remote target configured. Use the root pi-manifest recipe to prepare Caddy routing."}
 
 cycle: prepare (ci "-vp") build

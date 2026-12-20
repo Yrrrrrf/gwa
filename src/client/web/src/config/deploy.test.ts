@@ -9,16 +9,27 @@ import {
 	parseDeploy,
 	publicOrigin,
 	route,
+	upstream,
 } from "./deploy.ts";
 
-const VALID = `domain = "example.com"
-host = "shop"
-api = "http://127.0.0.1:8080/"
-[apps]
-web = 5173
-admin = 5174
-`;
+import { VALID } from "./fixture.ts";
 
+Deno.test("dev.bind is shared by the proxy and server", () => {
+	const withHost = (bind: string) =>
+		parseDeploy(VALID.replace("dev = {", `dev = { bind = "${bind}",`));
+	assertEquals(
+		upstream(withHost("192.168.1.20").dev),
+		"http://192.168.1.20:8080",
+	);
+	for (const invalid of [
+		"8.8.8.8",
+		"0.0.0.0",
+		"192.168.999.999",
+		"10.01.2.3",
+	]) {
+		assertThrows(() => withHost(invalid), Error, "dev.bind");
+	}
+});
 Deno.test("deploy.toml - the real file is valid and every app exists with its logo", () => {
 	const deploy = loadDeploy(); // parses, validates, then checks apps/<name>/deno.json and logo
 	assertEquals(new URL(publicOrigin(deploy)).protocol, "https:");
@@ -29,7 +40,8 @@ Deno.test("deploy.toml - a valid file: apps in order, with their ports", () => {
 	assertEquals(deploy, {
 		domain: "example.com",
 		host: "shop",
-		api: "http://127.0.0.1:8080", // trailing slash dropped
+		dev: { http: 8080, db: 8000, grpc: 50051 },
+		prod: { http: 8180, db: 8100, grpc: 51051 },
 		apps: [
 			{ name: "web", port: 5173 },
 			{ name: "admin", port: 5174 },
@@ -45,39 +57,35 @@ Deno.test("deploy.toml - every mistake fails loudly, naming the key", () => {
 	for (const [broken, message] of [
 		[VALID.replace('"example.com"', '"localhost"'), "domain"],
 		[VALID.replace('host = "shop"', 'host = "Shop Front"'), "host"],
-		[
-			VALID.replace('"http://127.0.0.1:8080/"', '"127.0.0.1:8080"'),
-			"api must be",
-		],
-		[
-			VALID.replace('"http://127.0.0.1:8080/"', '"http://127.0.0.1:8080/?x=1"'),
-			"api must be",
-		],
-		[VALID.replace(/\[apps\][\s\S]*/, ""), "[apps] must list"],
-		[VALID.replace(/web = 5173\nadmin = 5174/, ""), "[apps] must list"],
+		[VALID.replace("db = 8100", "db = 8180"), "already used"],
+		["services = {}\n" + VALID, "unknown key services"],
+		["database = {}\n" + VALID, "unknown key database"],
+		[VALID.replace("grpc = 50051", "grpc = 5174"), "already used"],
+		[VALID.replace(/\[apps\][\s\S]*/, ""), "[apps] must"],
+		[VALID.replace(/web = 5173\nadmin = 5174/, ""), "[apps] must"],
 		[VALID.replace("admin = 5174", "Admin = 5174"), "lowercase name"],
 		[VALID.replace("admin = 5174", "api = 5174"), "reserved for the server"],
 		[
 			VALID.replace("admin = 5174", "admin = 70000"),
-			"apps.admin must be its dev port",
+			"apps.admin must be a port",
 		],
 		[
 			VALID.replace("admin = 5174", 'admin = "5174"'),
-			"apps.admin must be its dev port",
+			"apps.admin must be a port",
 		],
 		[
 			VALID.replace("admin = 5174", "admin = 5173"),
-			"port 5173 is already used by web",
+			"port 5173 is already used by apps.web",
 		],
 		[
 			VALID.replace("admin = 5174", "admin = 8080"),
-			"port 8080 is already used by api",
+			"port 8080 is already used by dev.http",
 		],
 		[
 			VALID.replace(/\[apps\][\s\S]*/, 'apps = ["web", "admin"]\n'),
-			"[apps] must list",
+			"[apps] must",
 		], // a list: no ports
-		[`${VALID}home = "web"\n`, "apps.home must be its dev port"], // below [apps]: an app entry
+		[`${VALID}home = "web"\n`, "apps.home must be a port"], // below [apps]: an app entry
 		[`home = "web"\n${VALID}`, "unknown key home"], // the old layout
 		[`gateway = 1\n${VALID}`, "unknown key gateway"],
 	] as const) {
@@ -142,9 +150,63 @@ Deno.test("route - /api is the server's, /<app>/ that app's, / the first app, th
 		["/blog/", { kind: "none" }],
 		[API_PREFIX, { kind: "api", path: "/" }],
 		[`${API_PREFIX}/health`, { kind: "api", path: "/health" }],
-		[`${API_PREFIX}/operations/a/b`, { kind: "api", path: "/operations/a/b" }],
+		[
+			`${API_PREFIX}/operations/a/b`,
+			{
+				kind: "api",
+				path: "/operations/a/b",
+			},
+		],
 		[`${API_PREFIX}ary`, { kind: "none" }],
 	] as const) {
 		assertEquals(route(deploy, path), expected, path);
+	}
+});
+
+Deno.test("CLI and Pi export use the same manifest without a web checkout", async () => {
+	const dir = await Deno.makeTempDir();
+	try {
+		await Deno.mkdir(`${dir}/config`);
+		for (const file of ["resolve.ts", "deploy.ts", "paths.ts", "validate.ts"]) {
+			await Deno.copyFile(
+				new URL(`../../../../config/${file}`, import.meta.url),
+				`${dir}/config/${file}`,
+			);
+		}
+		// The first candidate after admin is reserved by the HTTP server.
+		await Deno.writeTextFile(
+			`${dir}/deploy.toml`,
+			VALID.replace("8080", "5175"),
+		);
+		const run = (...args: string[]) =>
+			new Deno.Command(Deno.execPath(), {
+				cwd: dir,
+				args: [
+					"run",
+					"--no-config",
+					"--allow-read",
+					"config/resolve.ts",
+					...args,
+				],
+			}).output();
+		const read = async (...args: string[]) => {
+			const { success, stdout, stderr } = await run(...args);
+			assertEquals(success, true, new TextDecoder().decode(stderr));
+			return JSON.parse(new TextDecoder().decode(stdout));
+		};
+		assertEquals(await read("new-app", "notes"), 5176);
+		assertEquals((await run("new-app", "notes", "5175")).success, false);
+		assertEquals((await run("new-app", "api")).success, false);
+		const deploy = parseDeploy(VALID);
+		const pi = await read("pi");
+		assertEquals(pi.surfaces, await read("apps"));
+		assertEquals(pi.apiPrefix, API_PREFIX);
+		assertEquals(`https://${pi.host}`, publicOrigin(deploy));
+		assertEquals(
+			[pi.httpPort, pi.grpcPort, pi.dbPort],
+			[deploy.prod.http, deploy.prod.grpc, deploy.prod.db],
+		);
+	} finally {
+		await Deno.remove(dir, { recursive: true });
 	}
 });

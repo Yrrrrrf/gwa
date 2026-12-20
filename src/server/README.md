@@ -34,9 +34,8 @@ client orchestration are outside this server archive.
 Use Linux or macOS with a working Podman runtime (start a Podman machine on macOS).
 Install Deno 2.9.7, Just 1.57+, Nushell 0.116.0, Rust compatible with the manifest's
 `rust-version`, Podman, podman-compose 1.6.0, Hurl/hurlfmt 8.0.1, and cargo-audit.
-`config/toolchains.toml` records the tested runtime and container tool versions;
-Cargo's manifest remains authoritative for Rust. No server Nix flake was included
-in the supplied source; this archive does not claim one exists.
+The template flake supplies host tools. Cargo.toml selects Rust for the engine
+image and the database Dockerfile pins its bundled Nushell version.
 
 ```console
 just prepare
@@ -50,11 +49,12 @@ initializes an empty DB or validates/applies pending migrations, then starts the
 engine. The database image builds before the engine because the latter reuses its
 Nushell binary. Both workloads remain running concurrently after startup.
 
-Published addresses default to loopback: DB `127.0.0.1:8000`, HTTP `127.0.0.1:8080`,
-gRPC `127.0.0.1:50051`. Actual endpoints are printed after readiness. Host overrides
-are `GWA_DB_PORT`, `GWA_HTTP_PORT`, `GWA_GRPC_PORT`, and `GWA_HOST`; ports must be
-distinct and the host must remain loopback. Within the shared network the database
-service's DNS alias is `db`; the engine does not currently consume it.
+Published ports come from [../deploy.toml](../deploy.toml).
+Development uses loopback unless `dev.bind` explicitly selects a private IPv4
+address. Production always uses loopback. Host port and database overrides are
+reserved for disposable tests. New volumes use the container UID and GID 65532.
+Existing volumes are preserved. See [the deployment guide](../../ARCHITECTURE.md)
+for the self-contained server bundle and product naming.
 
 ## Commands
 
@@ -89,9 +89,21 @@ snapshot if cleanup fails so recovery remains possible.
 
 ## Configuration and retained state
 
-`config/server.toml`, `database.toml`, `services.toml`, `toolchains.toml` and the
-selected dev/prod profile own configuration. The public startup boundary generates
-one snapshot. Runtime helpers read it; `logs` and `status` do not rewrite it.
+| Edit | Settings |
+| --- | --- |
+| [Product](../deploy.toml) | Host, domain, app order, published ports and optional development bind address |
+| [Server](config/server.toml) | Request limits, workers, service switches, notification provider, logging and restart policies |
+| [Database](config/database.toml) | Database name, SurrealDB version, storage engine, schema order, readiness, seeds and data policy |
+| [Environment](.env.example) | Set `GWA_API_TOKEN` and `GWA_DB_PASSWORD` in the environment or a private `.env` |
+
+The resolver derives the project, namespace, origins and resource names from the
+product. The server and database each own their `[dev]` and `[prod]` sections.
+To disable notifications, set `enabled = false` under `[services.notify]`.
+Keep provider settings there while they are small. Changing the database name
+selects a different database. Changing storage engines requires a data migration.
+
+Startup generates one snapshot. Runtime helpers, including `logs` and `status`,
+read the saved state without regenerating it.
 Atomic replacement avoids partially written files. Concurrent foreground sessions
 for the same project are refused, and an active session prevents unrelated
 configuration regeneration.
@@ -103,7 +115,7 @@ read the mounted file. Actual API/DB credentials remain in the private snapshot
 and container environment, not in the mounted TOML. Provider configuration is
 runtime configuration; do not embed credentials in provider URLs.
 
-Both supplied profiles now declare `data_policy = "upgrade"`. An ordinary dev run
+Both profiles default to `data_policy = "upgrade"`. An ordinary dev run
 initializes only an empty database and otherwise applies append-only migrations.
 Reset is explicit. Production defaults to its configured upgrade policy; use
 `deploy initialize` for first initialization. Production reset still requires the
@@ -148,9 +160,8 @@ and `/operations/{service}/{operation}`, JSON-RPC uses `/rpc`, WebSocket uses `/
 the existing first-frame authentication, and gRPC uses the canonical generic
 `gwa.system.Capabilities/Invoke` envelope. Public `/health` and `/ready` remain
 payload-free probes; artifacts require authentication. Browsers reach all of these
-under `/api/*` on the apps' own origin: Vite's proxy in dev and `client/web/src/config/serve.ts`
-in production (both from `client/web/src/deploy.toml`) remove the `/api` prefix, so no
-server route may start with `/api`.
+under `/api/*` on the apps' own origin. Vite, Deno preview and Pi Caddy strip the prefix.
+Engine routes start at the root.
 
 `notify.send`, `report.generate`, `system.enqueue` and `system.job` retain their
 existing contracts. File notifications are real spool files, not an email-delivery

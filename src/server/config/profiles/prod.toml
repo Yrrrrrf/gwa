@@ -1,7 +1,0 @@
-[profile]
-name = "prod"
-project = "gwa-prod"
-data_policy = "upgrade"
-seed = ""
-log_format = "json"
-restart_policy = "unless-stopped"

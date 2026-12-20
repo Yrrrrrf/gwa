@@ -3,7 +3,7 @@ ARG RUST_VERSION
 FROM ${DB_IMAGE} AS tools
 FROM rust:${RUST_VERSION}-slim-bookworm AS build
 WORKDIR /app
-COPY config/contracts /app/config/contracts
+COPY contracts /app/contracts
 COPY engine /app/engine
 RUN cd engine && cargo build --locked --release && mkdir -p /artifacts && chmod 0770 /artifacts
 FROM gcr.io/distroless/cc-debian12:nonroot

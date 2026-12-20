@@ -4,6 +4,7 @@
 
 # lock files (from various package managers)
 *.lock
+!src/deno.lock
 
 # project generated files
 node_modules
