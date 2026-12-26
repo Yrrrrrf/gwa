@@ -4,5 +4,8 @@
 	"description": "Vue variant for GWA Client",
 	"license": "MIT",
 	"authors": ["Yrrrrrf <fer.rezac@outlook.com>"],
-	"exports": "./src/lib/mod.ts"
+	"exports": "./src/lib/mod.ts",
+	"imports": {
+		"@vue/content-mapper": "npm:@vue/content-mapper@4.0.0-alpha.19"
+	}
 }

@@ -1,0 +1,5 @@
+{
+	"devDependencies": {
+		"typescript": "npm:tsrs@7.1.0"
+	}
+}

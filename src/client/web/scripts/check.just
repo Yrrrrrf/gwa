@@ -27,6 +27,9 @@ health:
 
 # ── Dynamic Matrix Quality Gates ────────────────────────────────────────
 
+# tsrs checks everything, also for svelte-check-native, which adds Svelte's own warnings. The tsconfigs'
+# content mappers let tsrs read .svelte and .vue files; they are programs, hence --runExternalCode.
+# The Vue mapper looks for a "typescript" package, so apps/vue/package.json gives it tsrs under that name.
 TYPES_RULES := '''
 [
   {
@@ -42,7 +45,7 @@ TYPES_RULES := '''
     "pattern": "src/sdk/**/src/mod.ts",
     "engine": "tsrs",
     "cwd": "{root}",
-    "command": ["{exec}tsrs", "-p", "src/sdk/tsconfig.json", "--noEmit"]
+    "command": ["{exec}tsrs", "-p", "src/sdk/tsconfig.json", "--noEmit", "--runExternalCode"]
   },
   {
     "packages": "src/apps/*",
@@ -55,16 +58,16 @@ TYPES_RULES := '''
   {
     "packages": "src/apps/*",
     "pattern": "src/apps/**/src/App.vue",
-    "engine": "vue-tsc",
+    "engine": "tsrs",
     "cwd": "{root}",
-    "command": ["{exec}vue-tsc", "-p", "{package}/tsconfig.json", "--noEmit"]
+    "command": ["{exec}tsrs", "-p", "{package}/tsconfig.json", "--noEmit", "--runExternalCode"]
   },
   {
     "packages": "src/apps/*",
     "pattern": "src/apps/**/src/App.tsx",
     "engine": "tsrs",
     "cwd": "{root}",
-    "command": ["{exec}tsrs", "-p", "{package}/tsconfig.json", "--noEmit"]
+    "command": ["{exec}tsrs", "-p", "{package}/tsconfig.json", "--noEmit", "--runExternalCode"]
   }
 ]
 '''
@@ -72,7 +75,7 @@ TYPES_RULES := '''
 [doc('Type-check workspace across SDKs and Apps using declarative rules')]
 [group('check')]
 [positional-arguments]
-types *flags:
+types *flags: _sync-kit
     ^{{ CLI }} matrix --title "TYPES" --rules '{{ replace(TYPES_RULES, '"{exec}', EXEC_JSON) }}' {{ flags }}
 
 [doc('Run all check quality gates (changes no source file)')]

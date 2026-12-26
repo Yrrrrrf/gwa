@@ -5,11 +5,11 @@
 [positional-arguments]
 ci *flags: i18n (test flags) (check flags)
 
-[doc('Sync SvelteKit generated types once before parallel builds or checks')]
+[doc('Generate the types of every SvelteKit app in apps/ and drafts/')]
 [group('build')]
 [private]
 _sync-kit:
-    glob src/apps/*/src/routes | each {|routes| cd ($routes | path dirname | path dirname); ^{{ EXEC }}@sveltejs/kit/svelte-kit sync } | ignore
+    glob 'src/{apps,drafts}/*/src/routes' | each {|routes| cd ($routes | path dirname | path dirname); ^{{ EXEC }}@sveltejs/kit/svelte-kit sync } | ignore
 
 [doc('Build applications: build/<app>/<version>/[env/]spa/ (pass -v for detailed logs)')]
 [group('deploy')]

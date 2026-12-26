@@ -7,7 +7,7 @@
 !**/.containerignore
 
 # lock files (from various package managers)
-*.lock
+**.lock
 
 # project generated files
 # client

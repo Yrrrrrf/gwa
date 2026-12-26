@@ -21,6 +21,7 @@
 			"#lib/*": ["${configDir}/src/lib/*"]
 		}
 	},
+	"contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
 	"exclude": [
 		".*",
 		"dist/**",

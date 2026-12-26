@@ -1,4 +1,5 @@
 // The Vite config of every app. An app's own vite.config.mts only adds its framework.
+import "./deno-pipes.ts";
 import { defineConfig, type PluginOption } from "vite-plus";
 import { infoPlugin, versionPlugin } from "./app-info.ts";
 import { buildDir, buildEnvironment, buildTarget } from "./build.ts";

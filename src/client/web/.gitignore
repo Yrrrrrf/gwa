@@ -21,3 +21,5 @@ dist
 
 # one * means any characters except /
 # two ** means any characters including /
+# Vite leaves these behind when it is stopped while loading a config
+*.timestamp-*.mjs

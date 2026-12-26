@@ -3,5 +3,6 @@
 	"compilerOptions": {
 		"types": ["vite-plus/client"]
 	},
+	"contentMappers": [{ "package": "@vue/content-mapper" }],
 	"include": ["src/**/*", "vite.config.mts"]
 }
