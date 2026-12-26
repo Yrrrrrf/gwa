@@ -100,6 +100,18 @@ Deno.test("Record signup, signin, session (pass omitted), cross-user item isolat
   equal(listA.body.items.length, 1);
   equal(listA.body.items[0].title, "Alice private item");
 
+  // Pages: newest first, bounded, and still only the caller's own items
+  await jsonRequest("/operations/item/create", { token: tokenA, body: { title: "Second" } });
+  const page = async (body: unknown) =>
+    await jsonRequest("/operations/item/list", { token: tokenA, body });
+  const titles = async (body: unknown) =>
+    (await page(body)).body.items.map((item: { title: string }) => item.title);
+  equal(await titles({ limit: 1 }), ["Second"]);
+  equal(await titles({ limit: 1, start: 1 }), ["Alice private item"]);
+  equal(await titles({ start: 2 }), []);
+  equal((await page({ limit: 0 })).status, 400);
+  equal((await page({ limit: 101 })).status, 400);
+
   // Verify WebSocket first-frame auth with user record JWT
   const ws = new WebSocket(`${base().replace(/^http/, "ws")}/ws`);
   const wsItems = await new Promise<{ title: string }[]>((resolve, reject) => {
@@ -124,4 +136,16 @@ Deno.test("Record signup, signin, session (pass omitted), cross-user item isolat
   });
   equal(wsItems.length, 1);
   equal(wsItems[0].title, "Bob private item");
+});
+
+Deno.test("Repeated wrong passwords close one email", async () => {
+  const signin = (email: string, password: string) =>
+    jsonRequest("/auth/signin", { body: { email, password } });
+  const email = "guessed-live@example.test";
+  const password = "password-gamma-3";
+  equal((await jsonRequest("/auth/signup", { body: { email, password } })).status, 200);
+  for (let i = 0; i < 10; i++) equal((await signin(email, "wrong")).status, 401);
+  const limited = await signin(email, password);
+  equal(limited.status, 429);
+  equal(limited.body.code, "limited");
 });

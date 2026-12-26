@@ -44,10 +44,6 @@ impl Registry {
         self.entries.contains_key(name)
     }
 
-    pub async fn invoke(&self, name: &str, value: Value) -> Result<Value, Fault> {
-        self.invoke_as(name, value, &Caller::Machine, None).await
-    }
-
     pub async fn invoke_as(
         &self,
         name: &str,
@@ -90,7 +86,10 @@ mod tests {
         r.register(Echo).unwrap();
         assert!(r.register(Echo).is_err());
         assert_eq!(
-            r.invoke("missing", Value::Null).await.unwrap_err().code,
+            r.invoke_as("missing", Value::Null, &Caller::Machine, None)
+                .await
+                .unwrap_err()
+                .code,
             "not_found"
         );
         let record_caller = Caller::Record {

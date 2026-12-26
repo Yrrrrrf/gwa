@@ -21,6 +21,8 @@ Deno.test("JSON-RPC replies, explicit null id, notifications, batch and errors",
   equal(batch.value.length, 1);
   equal(batch.value[0].error.code, -32601);
   equal((await rpc([])).value.error.code, -32600);
+  const many = Array(33).fill({ jsonrpc: "2.0", method: "missing.operation", id: 1 });
+  equal((await rpc(many)).value.error.code, -32600);
   const invalid = await rpc({ jsonrpc: "2.0", method: "notify.send", params: {}, id: "bad" });
   equal(invalid.value.id, "bad");
   equal(invalid.value.error.code, -32602);

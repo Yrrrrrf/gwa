@@ -36,10 +36,7 @@ impl Context {
         cancellation: CancellationToken,
         token: String,
     ) -> Self {
-        let database = config
-            .database
-            .clone()
-            .map(|db| DatabaseClient::new(db, config.server.operation_timeout_seconds));
+        let database = DatabaseClient::from_config(&config);
         Self {
             config,
             registry,

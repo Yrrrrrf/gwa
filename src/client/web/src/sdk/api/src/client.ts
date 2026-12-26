@@ -75,7 +75,6 @@ export interface GwaClient {
 		id?: string | number,
 	): Promise<TResult>;
 	artifactUrl(id: string): string;
-	downloadArtifact(id: string): Promise<Blob>;
 	connectSocket(handlers?: SocketHandlers): Promise<SocketSession>;
 }
 
@@ -291,13 +290,6 @@ export function createClient(options: ClientOptions = {}): GwaClient {
 			return reply.result as TResult;
 		},
 		artifactUrl: (id: string) => at(`/artifacts/${segment(id)}`),
-		async downloadArtifact(id: string) {
-			const response = await fetchFn(at(`/artifacts/${segment(id)}`), {
-				headers: buildHeaders(options.getToken),
-			});
-			if (!response.ok) throw await readFault(response);
-			return await response.blob();
-		},
 		connectSocket(handlers: SocketHandlers = {}) {
 			const token = options.getToken?.();
 			if (!token) return Promise.reject(SOCKET_FAULTS.noToken());

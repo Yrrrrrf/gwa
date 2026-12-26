@@ -34,7 +34,7 @@ and SMS do not lower the score of the underlying engine.
 | --- | ---: | --- | --- |
 | [Operation registry](engine/src/service/registry.rs) | 90% | Shared dispatch, optional services and duplicate-name rejection | Expose operation descriptions, input types and output types alongside names |
 | [HTTP](engine/src/api/http.rs) | 80% | Axum routes, probes, authenticated operation calls, CORS, body limits and artifact downloads | Add an API specification, request IDs and consistent errors for malformed requests |
-| [JSON-RPC](engine/src/api/json_rpc.rs) | 80% | Requests, notifications, batches, parse errors and method errors over HTTP and WebSocket | Cap batch size and total processing time. Operations in a batch run sequentially. |
+| [JSON-RPC](engine/src/api/json_rpc.rs) | 80% | Requests, notifications, bounded batches with one deadline, parse errors and method errors over HTTP and WebSocket | Operations in a batch run sequentially. |
 | [WebSocket RPC](engine/src/api/websocket.rs) | 70% | Origin checks, first-message authentication, JSON-RPC, ping/pong and graceful close | Add idle deadlines, connection limits and slow-consumer tests |
 | Live event subscriptions | 0% | Clients can initiate RPC calls over open sockets | Add subscriptions, scoped broadcasts and reconnect behavior if an app needs live updates |
 | [gRPC](engine/src/api/grpc.rs) | 60% | Tonic exposes one authenticated unary method, `Capabilities.Invoke`, with status mapping | Payloads and results are JSON strings. Add typed methods or streaming when a consumer needs them. |
@@ -79,7 +79,7 @@ to an external service, but GWA does not track delivery to a recipient.
 | Machine authentication | 70% | Shared bearer token for protected HTTP and gRPC calls, first-frame token for WebSockets | Add scoped credentials, independent revocation and rotation |
 | User login and sessions in the engine | 0% | No engine signup, login, refresh, logout or current-user operation | Implement the session lifecycle and expiry tests before exposing protected operations to users |
 | Per-user authorization | 0% | The engine distinguishes valid and invalid machine tokens | Carry caller identity into operations, jobs and artifact access. Test denial across users. |
-| Rate limits and abuse controls | 20% | Body and message limits, timeouts and a bounded worker queue constrain individual requests | Add request budgets, connection caps and throttling for repeated authentication failures |
+| Rate limits and abuse controls | 20% | Body, message and batch limits, timeouts, a bounded worker queue, and a limit on wrong passwords per email and simultaneous sign-ins | Add request budgets per visitor in the web proxy, which sees real addresses, and connection caps |
 
 ## Operations and deployment
 

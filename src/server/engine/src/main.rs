@@ -2,7 +2,8 @@ use gwa_server::{
     api, service,
     shared::{
         config::Config, context::Context,
-        contracts::system::capabilities_server::CapabilitiesServer, shutdown, telemetry,
+        contracts::system::capabilities_server::CapabilitiesServer, database::DatabaseClient,
+        shutdown, telemetry,
     },
     worker,
 };
@@ -16,11 +17,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let token = config.token()?;
     telemetry::init(&config.profile.log_format);
     let registry = Arc::new(service::registry(&config)?);
+    // `--check` answers "would these settings start?" for scripts/_shared.just, and starts nothing.
+    if std::env::args().nth(1).as_deref() == Some("--check") {
+        return Ok(());
+    }
     let cancellation = CancellationToken::new();
     let (queue, runner) = worker::runner::create(
         config.worker.capacity,
         config.worker.retained_jobs,
         registry.clone(),
+        DatabaseClient::from_config(&config),
         Duration::from_secs(config.server.operation_timeout_seconds),
         cancellation.clone(),
     );

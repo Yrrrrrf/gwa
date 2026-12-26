@@ -1,7 +1,11 @@
 use super::task::{Task, job};
 use crate::{
     service::registry::Registry,
-    shared::{contracts::system::JobResult, error::Fault},
+    shared::{
+        contracts::system::JobResult,
+        database::{Caller, DatabaseClient},
+        error::Fault,
+    },
 };
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -18,6 +22,7 @@ pub struct Runner {
     receiver: mpsc::Receiver<Task>,
     jobs: Jobs,
     registry: Arc<Registry>,
+    database: Option<DatabaseClient>,
     timeout: Duration,
     cancellation: CancellationToken,
 }
@@ -25,6 +30,7 @@ pub fn create(
     capacity: usize,
     retention: usize,
     registry: Arc<Registry>,
+    database: Option<DatabaseClient>,
     timeout: Duration,
     cancellation: CancellationToken,
 ) -> (Queue, Runner) {
@@ -41,6 +47,7 @@ pub fn create(
             receiver,
             jobs,
             registry,
+            database,
             timeout,
             cancellation,
         },
@@ -107,7 +114,13 @@ impl Runner {
         }
         let result = tokio::time::timeout(
             self.timeout,
-            self.registry.invoke(&task.operation, task.payload),
+            // Only machine callers can enqueue (Context::invoke_as), so jobs run as the machine.
+            self.registry.invoke_as(
+                &task.operation,
+                task.payload,
+                &Caller::Machine,
+                self.database.as_ref(),
+            ),
         )
         .await
         .unwrap_or_else(|_| Err(Fault::new("timeout", "operation timed out")));
@@ -148,6 +161,7 @@ mod tests {
             1,
             4,
             Arc::new(registry),
+            None,
             Duration::from_secs(1),
             cancel.clone(),
         );

@@ -6,6 +6,24 @@ use crate::shared::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+const MAX_PAGE: u32 = 100;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Page {
+    limit: u32,
+    start: u32,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self {
+            limit: 50,
+            start: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct List;
 
@@ -29,23 +47,26 @@ impl Operation for List {
         caller: &Caller,
         database: Option<&DatabaseClient>,
     ) -> Result<Value, Fault> {
-        #[derive(Default, Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Empty {}
-        let _: Empty = if payload.is_null() {
-            Empty {}
+        let page: Page = if payload.is_null() {
+            Page::default()
         } else {
             decode(payload)?
         };
+        if !(1..=MAX_PAGE).contains(&page.limit) {
+            return Err(Fault::invalid(format!("limit must be 1 to {MAX_PAGE}")));
+        }
         let db = database.ok_or_else(|| Fault::new("busy", "database is not configured"))?;
-        let token = match caller {
-            Caller::Record { token, .. } => Some(token.as_str()),
-            Caller::Machine => None,
+        // Table permissions already hide other owners' items; the filter lets the index find them.
+        let (filter, token) = match caller {
+            Caller::Record { token, .. } => ("WHERE owner = $auth.id", Some(token.as_str())),
+            Caller::Machine => ("", None),
         };
         let items = db
             .query_with(
-                "SELECT * FROM item ORDER BY created_at DESC;",
-                json!({}),
+                &format!(
+                    "SELECT * FROM item {filter} ORDER BY created_at DESC, id DESC LIMIT $limit START $start;"
+                ),
+                json!({ "limit": page.limit, "start": page.start }),
                 token,
             )
             .await?;

@@ -135,11 +135,12 @@ shared [context](src/server/engine/src/shared/context.rs) and
 | --- | --- |
 | `GET /health` | Reports that the HTTP process is alive |
 | `GET /ready` | Reports engine and SurrealDB readiness |
-| `POST /auth/signup` and `POST /auth/signin` | Proxy SurrealDB `account` record authentication safely (blocking reserved `ns`/`db`/`ac`/`sc`/`user` keys) and issue verified record JWTs |
+| `POST /auth/signup` and `POST /auth/signin` | Proxy SurrealDB `account` record authentication safely (blocking reserved `ns`/`db`/`ac`/`sc`/`user` keys) and issue verified record JWTs. Ten wrong passwords in 15 minutes close that email with `429` ([limits](src/server/engine/src/shared/attempts.rs)) |
 | `GET /auth/session` | Validate a record Bearer token against SurrealDB and return the authenticated `account` record |
 | `GET /operations` | Lists enabled operations for an authenticated caller |
 | `POST /operations/{service}/{operation}` | Invokes a registered operation with a JSON payload |
-| `POST /rpc` and `/ws` | Carry JSON-RPC over HTTP and WebSockets |
+| `POST /rpc` and `/ws` | Carry JSON-RPC over HTTP and WebSockets. A batch holds up to 32 requests and shares one deadline. |
+| `item.create` and `item.list` | Store and page through (`limit`, `start`) the caller's own items. The machine token names an `owner` and lists every item. |
 | `notify.send` | Writes a notification file by default, with an optional webhook provider |
 | `report.generate` and `GET /artifacts/{id}` | Generate text or HTML reports and retrieve them as authenticated downloads |
 | `system.enqueue` and `system.job` | Queue work and inspect in-memory job state. Jobs disappear on restart. |

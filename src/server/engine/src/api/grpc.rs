@@ -13,6 +13,7 @@ fn status(fault: Fault) -> Status {
         "forbidden" => Status::permission_denied(fault.message),
         "not_found" => Status::not_found(fault.message),
         "conflict" => Status::already_exists(fault.message),
+        "limited" => Status::resource_exhausted(fault.message),
         "busy" => Status::unavailable(fault.message),
         "timeout" => Status::deadline_exceeded(fault.message),
         _ => Status::internal(fault.message),

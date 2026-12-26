@@ -110,18 +110,16 @@ async fn ready(State(context): State<Arc<Context>>) -> impl IntoResponse {
     )
 }
 async fn signup(State(context): State<Arc<Context>>, body: Bytes) -> Result<Json<Value>, Fault> {
-    let payload = serde_json::from_slice(&body).map_err(|e| Fault::invalid(e.to_string()))?;
-    let result = context
-        .require_database()?
-        .authenticate_record("signup", payload)
-        .await?;
-    Ok(Json(result))
+    credentials(&context, "signup", &body).await
 }
 async fn signin(State(context): State<Arc<Context>>, body: Bytes) -> Result<Json<Value>, Fault> {
-    let payload = serde_json::from_slice(&body).map_err(|e| Fault::invalid(e.to_string()))?;
+    credentials(&context, "signin", &body).await
+}
+async fn credentials(context: &Context, mode: &str, body: &[u8]) -> Result<Json<Value>, Fault> {
+    let payload = serde_json::from_slice(body).map_err(|e| Fault::invalid(e.to_string()))?;
     let result = context
         .require_database()?
-        .authenticate_record("signin", payload)
+        .authenticate_record(mode, payload)
         .await?;
     Ok(Json(result))
 }
@@ -262,6 +260,7 @@ mod tests {
             1,
             2,
             registry.clone(),
+            None,
             Duration::from_secs(1),
             cancellation.clone(),
         );
@@ -313,7 +312,7 @@ mod tests {
                         )
                             .into_response();
                     }
-                    Json(json!({"token": "valid-jwt"})).into_response()
+                    Json(json!({"token": "valid.jwt.sig"})).into_response()
                 }),
             )
             .route(
@@ -326,7 +325,7 @@ mod tests {
                         )
                             .into_response();
                     }
-                    Json(json!({"token": "valid-jwt"})).into_response()
+                    Json(json!({"token": "valid.jwt.sig"})).into_response()
                 }),
             )
             .route(
@@ -337,7 +336,7 @@ mod tests {
                         .and_then(|v| v.to_str().ok())
                         .unwrap_or("");
                     // Simulate SurrealDB 4.x returning a plain-text (non-JSON) 401 on revoked JWT!
-                    if auth == "Bearer revoked-jwt" {
+                    if auth == "Bearer revoked.jwt.sig" {
                         return (
                             StatusCode::UNAUTHORIZED,
                             "There was a problem with authentication",
@@ -349,7 +348,7 @@ mod tests {
                         return Json(json!({"result": [{"status": "OK", "result": true}]}))
                             .into_response();
                     }
-                    if auth == "Bearer valid-jwt" {
+                    if auth == "Bearer valid.jwt.sig" {
                         if sql.contains("OMIT pass FROM ONLY $auth.id") {
                             return Json(json!({
                                 "result": [
@@ -367,7 +366,7 @@ mod tests {
                         }
                         if sql.contains("record::tb($auth.id)") {
                             return Json(
-                                json!({"result": [{"status": "OK", "result": "account:alice"}]}),
+                                json!({"result": [{"status": "OK", "result": {"actor": "account:alice"}}]}),
                             )
                             .into_response();
                         }
@@ -386,7 +385,8 @@ mod tests {
             );
         let db_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let db_addr = db_listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(db_listener, fake_db).await.unwrap() });
+        let database =
+            tokio::spawn(async move { axum::serve(db_listener, fake_db).await.unwrap() });
 
         // SAFETY: isolated test variable name not read concurrently elsewhere.
         unsafe {
@@ -408,6 +408,7 @@ mod tests {
             1,
             2,
             registry.clone(),
+            None,
             Duration::from_secs(2),
             cancellation.clone(),
         );
@@ -453,7 +454,7 @@ mod tests {
             .unwrap();
         assert_eq!(signup_res.status(), StatusCode::OK);
         let auth_body: Value = signup_res.json().await.unwrap();
-        assert_eq!(auth_body["access"], "valid-jwt");
+        assert_eq!(auth_body["access"], "valid.jwt.sig");
         assert_eq!(auth_body["actor"], "account:alice");
 
         // 4. Duplicate signup maps to 409 conflict
@@ -469,7 +470,7 @@ mod tests {
         //    while machine-only `notify.send` returns 403 forbidden!
         let session_res = client
             .get(format!("http://{addr}/auth/session"))
-            .bearer_auth("valid-jwt")
+            .bearer_auth("valid.jwt.sig")
             .send()
             .await
             .unwrap();
@@ -481,7 +482,7 @@ mod tests {
 
         let create_item_res = client
             .post(format!("http://{addr}/operations/item/create"))
-            .bearer_auth("valid-jwt")
+            .bearer_auth("valid.jwt.sig")
             .json(&json!({"title": "Note"}))
             .send()
             .await
@@ -490,7 +491,7 @@ mod tests {
 
         let forbidden_machine_res = client
             .post(format!("http://{addr}/operations/notify/send"))
-            .bearer_auth("valid-jwt")
+            .bearer_auth("valid.jwt.sig")
             .json(&json!({"recipient": "a@b.test", "subject": "hi", "body": "x"}))
             .send()
             .await
@@ -500,12 +501,44 @@ mod tests {
         // 6. Revoked JWT returning non-JSON 401 from SurrealDB yields 401 unauthorized (NOT 500!)
         let revoked_res = client
             .get(format!("http://{addr}/auth/session"))
-            .bearer_auth("revoked-jwt")
+            .bearer_auth("revoked.jwt.sig")
             .send()
             .await
             .unwrap();
         assert_eq!(revoked_res.status(), StatusCode::UNAUTHORIZED);
         let revoked_body: Value = revoked_res.json().await.unwrap();
         assert_eq!(revoked_body["code"], "unauthorized");
+
+        // 7. Ten wrong passwords close that email, even to the right password, and no other email.
+        let signin = |email: &'static str, password: &'static str| {
+            client
+                .post(format!("http://{addr}/auth/signin"))
+                .json(&json!({"email": email, "password": password}))
+                .send()
+        };
+        for _ in 0..10 {
+            let wrong = signin("alice@example.test", "guess").await.unwrap();
+            assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        }
+        let limited = signin("alice@example.test", "secret-pass").await.unwrap();
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+        let other = signin("bob@example.test", "secret-pass").await.unwrap();
+        assert_eq!(other.status(), StatusCode::OK);
+
+        // 8. With the database down, a token that is no JWT is still a 401, a JWT is a 503.
+        database.abort();
+        let _ = database.await;
+        for (token, expected) in [
+            ("wrong-machine-token", StatusCode::UNAUTHORIZED),
+            ("valid.jwt.sig", StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let res = reqwest::Client::new()
+                .get(format!("http://{addr}/operations"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), expected, "{token}");
+        }
     }
 }

@@ -1,6 +1,10 @@
-use super::{config::Database, error::Fault};
+use super::{
+    attempts::Attempts,
+    config::{Config, Database},
+    error::Fault,
+};
 use serde_json::{Map, Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
@@ -20,15 +24,24 @@ pub enum AuthScope {
 pub struct DatabaseClient {
     config: Database,
     client: reqwest::Client,
+    timeout: Duration,
+    attempts: Arc<Attempts>,
 }
 
 impl DatabaseClient {
-    pub fn new(config: Database, timeout_seconds: u64) -> Self {
+    /// The client for `[database]`, or `None` when the engine runs without one.
+    pub fn from_config(config: &Config) -> Option<Self> {
+        let timeout = Duration::from_secs(config.server.operation_timeout_seconds.max(1));
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(timeout_seconds.max(1)))
+            .timeout(timeout)
             .build()
             .expect("HTTP client");
-        Self { config, client }
+        config.database.clone().map(|config| Self {
+            config,
+            client,
+            timeout,
+            attempts: Arc::default(),
+        })
     }
 
     fn password(&self) -> Result<String, Fault> {
@@ -152,44 +165,43 @@ impl DatabaseClient {
     }
 
     /// Validates a SurrealDB record token and returns its record ID (e.g. `account:...`).
-    /// Root / namespace / machine tokens are rejected because `$auth.id` is `NONE`.
     pub async fn actor(&self, token: Option<&str>) -> Result<String, Fault> {
-        let token = token
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| Fault::new("unauthorized", "authentication required"))?;
-        let expected_table = &self.config.access;
-        let value = self
-            .query_with(
-                "RETURN IF $auth.id != NONE AND record::tb($auth.id) = $tb { <string>$auth.id } ELSE { THROW 'UNAUTHENTICATED' };",
-                json!({ "tb": expected_table }),
-                Some(token),
-            )
-            .await?;
-        let prefix = format!("{expected_table}:");
-        value
-            .as_str()
-            .filter(|id| id.starts_with(&prefix))
-            .map(str::to_owned)
-            .ok_or_else(|| Fault::new("unauthorized", "record session required"))
+        let value = self.record(token, "{ actor: $actor }").await?;
+        Ok(value["actor"].as_str().unwrap_or_default().to_owned())
     }
 
     /// Resolves the authenticated record session in a single `/rpc` round-trip with explicit
     /// `OMIT pass` defense-in-depth alongside SurrealQL field permissions.
     pub async fn session(&self, token: Option<&str>) -> Result<Value, Fault> {
+        self.record(
+            token,
+            "{ actor: $actor, account: (SELECT * OMIT pass FROM ONLY $auth.id) }",
+        )
+        .await
+    }
+
+    /// The one check of a record token: evaluates `returning`, which must include `actor: $actor`.
+    /// Root / namespace / machine tokens are rejected because `$auth.id` is `NONE`.
+    async fn record(&self, token: Option<&str>, returning: &str) -> Result<Value, Fault> {
         let token = token
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| Fault::new("unauthorized", "authentication required"))?;
-        let expected_table = &self.config.access;
+        // Anything else is refused here, without asking the database.
+        if !is_jwt(token) {
+            return Err(Fault::new("unauthorized", "session is invalid or expired"));
+        }
+        let table = &self.config.access;
         let value = self
             .query_with(
-                "LET $id = IF $auth.id != NONE AND record::tb($auth.id) = $tb { <string>$auth.id } ELSE { THROW 'UNAUTHENTICATED' }; RETURN { actor: $id, account: (SELECT * OMIT pass FROM ONLY $auth.id) };",
-                json!({ "tb": expected_table }),
+                &format!(
+                    "LET $actor = IF $auth.id != NONE AND record::tb($auth.id) = $tb {{ <string>$auth.id }} ELSE {{ THROW 'UNAUTHENTICATED' }}; RETURN {returning};"
+                ),
+                json!({ "tb": table }),
                 Some(token),
             )
             .await?;
-        let prefix = format!("{expected_table}:");
+        let prefix = format!("{table}:");
         if value["actor"]
             .as_str()
             .is_none_or(|actor| !actor.starts_with(&prefix))
@@ -255,6 +267,24 @@ impl DatabaseClient {
         body.insert("NS".into(), json!(self.config.namespace));
         body.insert("DB".into(), json!(self.config.database));
         body.insert("AC".into(), json!(self.config.access));
+
+        if mode == "signup" {
+            return self.exchange(mode, &email, body).await;
+        }
+        self.attempts.begin(&email)?;
+        let result = self.exchange(mode, &email, body).await;
+        self.attempts.finish(&email, &result);
+        result
+    }
+
+    /// Sends prepared credentials to SurrealDB and verifies the returned JWT.
+    async fn exchange(
+        &self,
+        mode: &str,
+        email: &str,
+        body: Map<String, Value>,
+    ) -> Result<Value, Fault> {
+        let _slot = self.attempts.slot(self.timeout).await?;
 
         let response = self
             .client
@@ -337,6 +367,17 @@ impl DatabaseClient {
             "actor": actor,
         }))
     }
+}
+
+/// Three nonempty base64url segments. This checks the shape only: SurrealDB verifies the signature.
+fn is_jwt(token: &str) -> bool {
+    token.split('.').count() == 3
+        && token.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
 }
 
 fn classify_db_fault(detail: &str) -> Fault {

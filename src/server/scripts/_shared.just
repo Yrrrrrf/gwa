@@ -75,7 +75,7 @@ _environment profile="dev":
         ^chmod 700 .state
         let runtime = ($".state/($project).toml" | path expand)
         let db_internal_port = ($cfg.database.bind | split row ':' | last)
-        let db_url = ($env.GWA_DB_INTERNAL_URL? | default $"http://($project)-db:($db_internal_port)")
+        let db_url = $"http://($project)-db:($db_internal_port)"
         let db_runtime = {
             url: $db_url,
             namespace: $ns,
@@ -111,8 +111,28 @@ _environment profile="dev":
         {config: $cfg, env: $vars} | to json | save $state_tmp
         ^chmod 644 $config_tmp
         ^chmod 600 $state_tmp
+        # The running engine keeps its settings until the new ones are known to start. Without an
+        # image there is nothing to ask yet; `deploy` always builds it first.
+        if $profile == prod {
+            let image = $"localhost/($image_prefix)-engine:($vars.GWA_IMAGE_TAG)"
+            if (^podman image exists $image | complete).exit_code == 0 {
+                let check = (with-env $vars { ^just _accepts $image $config_tmp } | complete)
+                if $check.exit_code != 0 {
+                    rm $config_tmp $state_tmp
+                    error make {msg: $"the engine refuses these settings, nothing was changed: ($check.stderr)"}
+                }
+            }
+        }
         mv --force $config_tmp $runtime
         mv --force $state_tmp $state
+    }
+
+# Ask an engine image whether it would start with this runtime file. The rules live only in the engine.
+[private]
+[script]
+_accepts image file:
+    def main [image: string, file: string] {
+        ^podman run --rm --network none --security-opt label=disable --env GWA_CONFIG=/config/runtime.toml --env $env.GWA_API_TOKEN_ENV --volume $"($file | path expand):/config/runtime.toml:ro" $image --check
     }
 
 [private]

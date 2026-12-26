@@ -33,8 +33,6 @@ pub struct Server {
     #[serde(default)]
     pub public_origin: String,
     #[serde(default)]
-    pub public_api_prefix: String,
-    #[serde(default)]
     pub cors_origins: Vec<String>,
     #[serde(default)]
     pub allow_webview_origins: bool,
@@ -42,11 +40,6 @@ pub struct Server {
     pub operation_timeout_seconds: u64,
     pub shutdown_timeout_seconds: u64,
     pub artifacts_dir: PathBuf,
-}
-impl Server {
-    pub fn public_api_base(&self) -> String {
-        format!("{}{}", self.public_origin, self.public_api_prefix)
-    }
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -133,19 +126,6 @@ fn is_identifier(value: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-fn validate_path_prefix(raw: &str) -> Result<(), Fault> {
-    if raw.is_empty() {
-        return Ok(());
-    }
-    if !raw.starts_with('/')
-        || raw.ends_with('/')
-        || raw.contains(['?', '#', ' ', '\t', '\n', '\r'])
-    {
-        return Err(Fault::invalid("invalid public_api_prefix"));
-    }
-    Ok(())
-}
-
 impl Config {
     pub fn load(path: &str) -> Result<Self, Fault> {
         let text = std::fs::read_to_string(path).map_err(Fault::internal)?;
@@ -176,7 +156,6 @@ impl Config {
         }
         let prod = self.profile.name == "prod";
         validate_origin(&self.server.public_origin, prod)?;
-        validate_path_prefix(&self.server.public_api_prefix)?;
         // Dev allows any loopback origin (allows_origin), so its list may be empty.
         if prod && self.server.cors_origins.is_empty() {
             return Err(Fault::invalid(

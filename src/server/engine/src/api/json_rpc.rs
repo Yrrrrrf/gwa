@@ -1,6 +1,12 @@
 use crate::shared::{context::Context, database::Caller, error::Fault};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// Requests accepted in one JSON-RPC batch.
+const MAX_BATCH: usize = 32;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -18,7 +24,7 @@ fn error(id: Value, code: i32, message: &str, data: Option<&Fault>) -> Value {
     }
     value
 }
-async fn one(context: &Context, caller: &Caller, value: Value) -> Option<Value> {
+async fn one(context: &Context, caller: &Caller, value: Value, deadline: Instant) -> Option<Value> {
     let notification = value.is_object() && value.get("id").is_none();
     let id = value.get("id").cloned().unwrap_or(Value::Null);
     let request: Request = match serde_json::from_value(value) {
@@ -30,9 +36,17 @@ async fn one(context: &Context, caller: &Caller, value: Value) -> Option<Value> 
     {
         return Some(error(Value::Null, -32600, "Invalid Request", None));
     }
-    let result = context
-        .invoke_as(caller, &request.method, request.params)
-        .await;
+    let timeout = || Err(Fault::new("timeout", "operation timed out"));
+    let result = if Instant::now() >= deadline {
+        timeout()
+    } else {
+        tokio::time::timeout_at(
+            deadline,
+            context.invoke_as(caller, &request.method, request.params),
+        )
+        .await
+        .unwrap_or_else(|_| timeout())
+    };
     if notification {
         return None;
     }
@@ -55,13 +69,20 @@ pub async fn dispatch_as(context: &Context, caller: &Caller, bytes: &[u8]) -> Op
         Ok(v) => v,
         Err(_) => return Some(error(Value::Null, -32700, "Parse error", None)),
     };
+    // One deadline for the whole message: a batch gets no more time than a single request.
+    let deadline =
+        Instant::now() + Duration::from_secs(context.config.server.operation_timeout_seconds);
     if let Value::Array(values) = value {
+        if values.len() > MAX_BATCH {
+            let message = format!("batch exceeds {MAX_BATCH} requests");
+            return Some(error(Value::Null, -32600, &message, None));
+        }
         if values.is_empty() {
             return Some(error(Value::Null, -32600, "Invalid Request", None));
         }
         let mut replies = Vec::new();
         for value in values {
-            if let Some(reply) = one(context, caller, value).await {
+            if let Some(reply) = one(context, caller, value, deadline).await {
                 replies.push(reply);
             }
         }
@@ -71,7 +92,7 @@ pub async fn dispatch_as(context: &Context, caller: &Caller, bytes: &[u8]) -> Op
             Some(Value::Array(replies))
         }
     } else {
-        one(context, caller, value).await
+        one(context, caller, value, deadline).await
     }
 }
 
@@ -94,6 +115,7 @@ mod tests {
             1,
             2,
             registry.clone(),
+            None,
             Duration::from_secs(1),
             cancellation.clone(),
         );
@@ -111,5 +133,28 @@ mod tests {
                 .await
                 .is_none()
         );
+
+        let batch = |size: usize| {
+            serde_json::to_vec(&vec![
+                json!({"jsonrpc":"2.0","id":1,"method":"missing"});
+                size
+            ])
+            .unwrap()
+        };
+        let full = dispatch(&context, &batch(MAX_BATCH)).await.unwrap();
+        assert_eq!(full.as_array().unwrap().len(), MAX_BATCH);
+        let refused = dispatch(&context, &batch(MAX_BATCH + 1)).await.unwrap();
+        assert_eq!(refused["error"]["code"], -32600);
+
+        let late = one(
+            &context,
+            &Caller::Machine,
+            json!({"jsonrpc":"2.0","id":7,"method":"missing"}),
+            Instant::now(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(late["id"], 7);
+        assert_eq!(late["error"]["data"]["code"], "timeout");
     }
 }
