@@ -193,3 +193,34 @@ Deno.test("http - error responses become ApiFault, with or without a JSON body",
 		[502, "http_error", "HTTP 502"],
 	);
 });
+
+Deno.test("http - record auth signup/signin omit Bearer token; session sends Bearer token", async () => {
+	const { client, seen } = fakeHttp({
+		"/auth/signup": json({ access: "jwt-1", actor: "account:alice" }),
+		"/auth/signin": json({ access: "jwt-2", actor: "account:alice" }),
+		"/auth/session": json({
+			actor: "account:alice",
+			account: { id: "account:alice", email: "alice@example.test" },
+		}),
+	});
+	assertEquals(
+		await client.signup({ email: "alice@example.test", password: "secret" }),
+		{ access: "jwt-1", actor: "account:alice" },
+	);
+	assertEquals(
+		await client.signin({ email: "alice@example.test", password: "secret" }),
+		{ access: "jwt-2", actor: "account:alice" },
+	);
+	assertEquals(await client.session(), {
+		actor: "account:alice",
+		account: { id: "account:alice", email: "alice@example.test" },
+	});
+	assertEquals(
+		seen.map((s) => [s.method, s.url, s.headers.Authorization]),
+		[
+			["POST", "https://app.example.com/api/auth/signup", undefined],
+			["POST", "https://app.example.com/api/auth/signin", undefined],
+			["GET", "https://app.example.com/api/auth/session", "Bearer t0k"],
+		],
+	);
+});

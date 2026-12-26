@@ -1,4 +1,5 @@
 <script lang="ts">
+import { m } from "@i18n/messages";
 import type { CounterProps as Props } from "./props.ts";
 
 let { initial = 0, count = $bindable(initial), onchange }: Props = $props();
@@ -22,14 +23,14 @@ function reset() {
       class="btn btn-primary btn-sm"
       onclick={increment}
     >
-      Increment
+      {m.counter_increment()}
     </button>
     <button
       type="button"
       class="btn btn-ghost btn-sm"
       onclick={reset}
     >
-      Reset
+      {m.counter_reset()}
     </button>
   </div>
 </div>

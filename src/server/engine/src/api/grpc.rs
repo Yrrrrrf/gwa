@@ -10,7 +10,9 @@ fn status(fault: Fault) -> Status {
     match fault.code {
         "invalid" => Status::invalid_argument(fault.message),
         "unauthorized" => Status::unauthenticated(fault.message),
+        "forbidden" => Status::permission_denied(fault.message),
         "not_found" => Status::not_found(fault.message),
+        "conflict" => Status::already_exists(fault.message),
         "busy" => Status::unavailable(fault.message),
         "timeout" => Status::deadline_exceeded(fault.message),
         _ => Status::internal(fault.message),
@@ -22,20 +24,22 @@ impl Capabilities for Adapter {
         &self,
         request: Request<InvokeRequest>,
     ) -> Result<Response<InvokeResult>, Status> {
-        self.0
-            .bearer(
+        let caller = self
+            .0
+            .authenticate_bearer(
                 request
                     .metadata()
                     .get("authorization")
                     .and_then(|v| v.to_str().ok()),
             )
+            .await
             .map_err(status)?;
         let request = request.into_inner();
         let payload = serde_json::from_str(&request.payload_json)
             .map_err(|e| Status::invalid_argument(e.to_string()))?;
         let result = self
             .0
-            .invoke(&request.operation, payload)
+            .invoke_as(&caller, &request.operation, payload)
             .await
             .map_err(status)?;
         Ok(Response::new(InvokeResult {

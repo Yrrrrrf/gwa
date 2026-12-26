@@ -20,4 +20,4 @@ pi-manifest:
 [group('deploy')]
 server-bundle:
     @mkdir build
-    @^tar -C src --exclude=node_modules --exclude=target --exclude=.state --exclude=.env -czf (pwd | path join build server.tar.gz) deploy.toml config server/justfile server/.containerignore server/compose.yaml server/scripts server/config server/contracts server/.env.example server/db server/engine server/tests
+    @^tar -C src --exclude=node_modules --exclude=target --exclude=.state --exclude=.env -czf (pwd | path join build server.tar.gz) deploy.toml config server/server.toml server/justfile server/.containerignore server/compose.yaml server/scripts server/contracts server/.env.example server/db server/engine server/tests

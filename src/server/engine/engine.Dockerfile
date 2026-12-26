@@ -5,7 +5,7 @@ FROM rust:${RUST_VERSION}-slim-bookworm AS build
 WORKDIR /app
 COPY contracts /app/contracts
 COPY engine /app/engine
-RUN cd engine && cargo build --locked --release && mkdir -p /artifacts && chmod 0770 /artifacts
+RUN cd engine && cargo build --release && mkdir -p /artifacts && chmod 0770 /artifacts
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=build /app/engine/target/release/gwa-server /bin/gwa-server
 COPY --from=tools /bin/nu /bin/nu

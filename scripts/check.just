@@ -17,6 +17,9 @@ types: client::types server::types
 [group('check')]
 audit: client::audit
 
-[doc('Run all quality gates')]
+[doc('Run all quality gates (changes no source file)')]
 [group('check')]
-check: fmt lint types
+check: client::check server::fmt-check server::lint server::types
+    ^deno fmt --check src/config
+    ^deno lint src/config
+    ^deno check --no-config src/config/resolve.ts

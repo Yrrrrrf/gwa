@@ -25,7 +25,7 @@ TEST_RULES := '''
   },
   {
     "packages": "src/sdk/*",
-    "pattern": "src/sdk/**/*.svelte.ts",
+    "pattern": "src/sdk/*/src/**/*.svelte.ts",
     "engine": "vitest",
     "cwd": "{root}/src",
     "command": ["{exec}vitest", "run", "--config", "./config/vitest.config.ts", "--project", "{name}"]

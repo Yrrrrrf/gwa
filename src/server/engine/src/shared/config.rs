@@ -2,14 +2,29 @@ use super::error::Fault;
 use serde::Deserialize;
 use std::{net::SocketAddr, path::PathBuf};
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub server: Server,
     pub worker: Worker,
     pub auth: Auth,
     pub services: Services,
     pub profile: Profile,
+    #[serde(default)]
+    pub database: Option<Database>,
 }
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Database {
+    pub url: String,
+    pub namespace: String,
+    pub database: String,
+    pub access: String,
+    pub user: String,
+    pub password_env: String,
+    pub signup_fields: Vec<String>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Server {
     pub http_bind: SocketAddr,
     pub grpc_bind: SocketAddr,
@@ -18,37 +33,52 @@ pub struct Server {
     #[serde(default)]
     pub public_origin: String,
     #[serde(default)]
+    pub public_api_prefix: String,
+    #[serde(default)]
     pub cors_origins: Vec<String>,
+    #[serde(default)]
+    pub allow_webview_origins: bool,
     pub max_body_bytes: usize,
     pub operation_timeout_seconds: u64,
     pub shutdown_timeout_seconds: u64,
     pub artifacts_dir: PathBuf,
 }
+impl Server {
+    pub fn public_api_base(&self) -> String {
+        format!("{}{}", self.public_origin, self.public_api_prefix)
+    }
+}
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Worker {
     pub capacity: usize,
     pub retained_jobs: usize,
 }
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Auth {
     pub token_env: String,
 }
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Services {
     pub notify: Notify,
     pub report: Report,
 }
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Notify {
     pub enabled: bool,
     pub provider: String,
     pub webhook_url: String,
 }
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Report {
     pub enabled: bool,
 }
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Profile {
     pub name: String,
     pub log_format: String,
@@ -95,10 +125,39 @@ fn validate_origin(raw: &str, prod: bool) -> Result<(), Fault> {
     Ok(())
 }
 
+fn is_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn validate_path_prefix(raw: &str) -> Result<(), Fault> {
+    if raw.is_empty() {
+        return Ok(());
+    }
+    if !raw.starts_with('/')
+        || raw.ends_with('/')
+        || raw.contains(['?', '#', ' ', '\t', '\n', '\r'])
+    {
+        return Err(Fault::invalid("invalid public_api_prefix"));
+    }
+    Ok(())
+}
+
 impl Config {
     pub fn load(path: &str) -> Result<Self, Fault> {
         let text = std::fs::read_to_string(path).map_err(Fault::internal)?;
-        let config: Self = toml::from_str(&text).map_err(Fault::internal)?;
+        let mut config: Self = toml::from_str(&text)
+            .map_err(|error| Fault::invalid(format!("server.toml: {error}")))?;
+        let mut seen = Vec::with_capacity(config.server.cors_origins.len());
+        for origin in config.server.cors_origins.drain(..) {
+            if !seen.contains(&origin) {
+                seen.push(origin);
+            }
+        }
+        config.server.cors_origins = seen;
         config.validate()?;
         Ok(config)
     }
@@ -117,6 +176,7 @@ impl Config {
         }
         let prod = self.profile.name == "prod";
         validate_origin(&self.server.public_origin, prod)?;
+        validate_path_prefix(&self.server.public_api_prefix)?;
         // Dev allows any loopback origin (allows_origin), so its list may be empty.
         if prod && self.server.cors_origins.is_empty() {
             return Err(Fault::invalid(
@@ -125,6 +185,31 @@ impl Config {
         }
         for origin in &self.server.cors_origins {
             validate_origin(origin, prod)?;
+        }
+        if let Some(db) = &self.database {
+            let url =
+                reqwest::Url::parse(&db.url).map_err(|_| Fault::invalid("invalid database URL"))?;
+            if !["http", "https"].contains(&url.scheme()) || url.host_str().is_none() {
+                return Err(Fault::invalid("database URL requires http or https host"));
+            }
+            for id in [&db.namespace, &db.database, &db.access, &db.user] {
+                if !is_identifier(id) {
+                    return Err(Fault::invalid("invalid database identifier"));
+                }
+            }
+            if db.password_env.trim().is_empty() {
+                return Err(Fault::invalid("database password_env required"));
+            }
+            for field in &db.signup_fields {
+                if !is_identifier(field)
+                    || matches!(
+                        field.to_ascii_lowercase().as_str(),
+                        "ns" | "db" | "ac" | "sc" | "user" | "pass" | "password" | "email"
+                    )
+                {
+                    return Err(Fault::invalid("invalid database signup_fields entry"));
+                }
+            }
         }
         if self.server.max_body_bytes == 0
             || self.server.operation_timeout_seconds == 0
@@ -155,6 +240,14 @@ impl Config {
     pub fn allows_origin(&self, origin: &str) -> bool {
         let trimmed = origin.trim_end_matches('/');
         if self.server.cors_origins.iter().any(|o| o == trimmed) {
+            return true;
+        }
+        if self.server.allow_webview_origins
+            && matches!(
+                trimmed,
+                "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+            )
+        {
             return true;
         }
         if self.profile.name == "dev"
@@ -211,6 +304,12 @@ mod tests {
         c.worker.capacity = 32;
         c.profile.name = "test".into();
         assert!(c.validate().is_err());
+    }
+    #[test]
+    fn unknown_or_missing_settings_name_the_key() {
+        let error = |text: &str| toml::from_str::<Worker>(text).err().unwrap().to_string();
+        assert!(error("capacity = 1\nretained_jobs = 1\ncapcity = 2").contains("capcity"));
+        assert!(error("capacity = 1").contains("retained_jobs"));
     }
 }
 
@@ -293,5 +392,15 @@ mod production_tests {
         assert!(config.validate().is_err());
         config.server.cors_origins = vec![];
         assert!(config.validate().is_err());
+
+        // Scoped native WebView allowlist permits Tauri origins without weakening HTTPS website CORS.
+        let mut native_prod = prod_fixture();
+        native_prod.server.allow_webview_origins = true;
+        assert!(native_prod.validate().is_ok());
+        assert!(native_prod.allows_origin("tauri://localhost"));
+        assert!(native_prod.allows_origin("http://tauri.localhost"));
+        assert!(native_prod.allows_origin("https://tauri.localhost"));
+        assert!(!native_prod.allows_origin("http://localhost:5173"));
+        assert!(!native_prod.allows_origin("https://evil.example"));
     }
 }

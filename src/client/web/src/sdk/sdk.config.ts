@@ -1,26 +1,16 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import tailwindcss from "@tailwindcss/vite";
-import { defineConfig, type PluginOption, type UserConfig } from "vite-plus";
+import { defineConfig, type PluginOption } from "vite-plus";
+import { aliases, sharedPlugins } from "../config/workspace.ts";
 
-export interface GwaPkg {
-	extraPlugins?: PluginOption[];
-	overrides?: UserConfig;
-}
-
-export function defineSveltePkg(options: GwaPkg = {}) {
-	const { extraPlugins = [], overrides = {} } = options;
-
-	return defineConfig({
+/** The Vite config of every SDK package with Svelte code: for its tests and type checks. */
+export const defineSveltePkg = () =>
+	defineConfig({
+		resolve: { alias: aliases },
 		plugins: [
-			tailwindcss() as PluginOption,
+			...sharedPlugins(),
 			svelte({
 				configFile: false,
-				compilerOptions: {
-					runes: true,
-				},
+				compilerOptions: { runes: true },
 			}) as PluginOption,
-			...extraPlugins,
 		],
-		...overrides,
 	});
-}

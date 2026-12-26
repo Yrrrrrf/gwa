@@ -13,7 +13,7 @@
 	],
 	"overrides": [
 		{
-			"files": ["**/paraglide/**", "apps/**/src/app.html"],
+			"files": ["**/.paraglide/**", "apps/**/src/app.html"],
 			"rules": {}
 		}
 	]

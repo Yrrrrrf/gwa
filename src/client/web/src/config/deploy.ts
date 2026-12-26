@@ -1,32 +1,42 @@
 import { parse } from "smol-toml";
-import type { GwaInfo } from "../sdk/core/src/gwa.ts";
 
-// node:fs through a variable: the apps type-check this file (via app.config.ts) without Node types.
-const FS = "node:fs";
-const { existsSync, readFileSync } = (await import(FS)) as {
+// Without Node types (the apps type-check this file) and without a top-level await
+// (svelte-check loads the SDK's Vite config as CommonJS).
+interface Fs {
 	existsSync(path: URL): boolean;
 	readFileSync(path: URL, encoding: "utf8"): string;
+}
+const { process } = globalThis as unknown as {
+	process: {
+		env: Record<string, string | undefined>;
+		getBuiltinModule(id: "node:fs"): Fs;
+	};
 };
+export const { env } = process;
+export const { existsSync, readFileSync } = process.getBuiltinModule("node:fs");
 
 import {
-	API_PREFIX,
-	DEPLOY_FILE,
 	type App,
+	CLIENT_FILE,
 	type Deploy,
-	fail,
-	validateDeploy,
+	SHARED_FILE,
+	validateClient,
+	validateShared,
 } from "../../../../config/deploy.ts";
 export {
 	API_PREFIX,
-	DEPLOY_FILE,
 	publicOrigin,
 	upstream,
 	type App,
 	type Deploy,
 } from "../../../../config/deploy.ts";
 export const APPS_DIR = new URL("../apps/", import.meta.url);
-export const parseDeploy = (text: string): Deploy =>
-	validateDeploy(parse(text));
+const DRAFTS_DIR = new URL("../drafts/", import.meta.url);
+const fail = (message: string): never => {
+	throw new Error(`client/deploy.toml: ${message}`);
+};
+export const parseDeploy = (shared: string, client: string): Deploy =>
+	validateClient(validateShared(parse(shared)), parse(client));
 
 /** Checks every listed app against apps/: its folder, its deno.json name and its logo. */
 export function checkApps(deploy: Deploy, appsDir: URL = APPS_DIR): Deploy {
@@ -47,18 +57,24 @@ export function checkApps(deploy: Deploy, appsDir: URL = APPS_DIR): Deploy {
 	return deploy;
 }
 
-/** Reads and validates the real deploy.toml, apps included. */
+/** Reads and validates the real manifests: shared, then the client's apps. */
 export const loadDeploy = (): Deploy =>
-	checkApps(parseDeploy(readFileSync(DEPLOY_FILE, "utf8")));
+	checkApps(
+		parseDeploy(
+			readFileSync(SHARED_FILE, "utf8"),
+			readFileSync(CLIENT_FILE, "utf8"),
+		),
+	);
 
 /** One app from deploy.toml, or a clear error naming the file. */
 export function findApp(deploy: Deploy, name: string): App {
 	const app = deploy.apps.find((app) => app.name === name);
-	if (!app)
+	return (
+		app ??
 		fail(
 			`apps/${name} is not in [apps]: add \`${name} = <dev port>\` to serve it`,
-		);
-	return app;
+		)
+	);
 }
 
 /** Where an app is served, in dev and in production: "/<name>/". */
@@ -67,38 +83,27 @@ export const appBase = (name: string) => `/${name}/`;
 /** The app's logo inside its folder; served at <base><name>.svg. */
 export const logoFile = (name: string) => `src/lib/assets/${name}.svg`;
 
-/** What a running app knows about all of them: injected by app.config.ts, read with @sdk/core gwa(). */
-export const gwaInfo = (
+/** Public URL path for an app's SVG logo: "/<name>/<name>.svg". */
+export const appIcon = (name: string) => `${appBase(name)}${name}.svg`;
+
+/**
+ * The app's dev port and the manifest that lists it. A draft (`gwa new-app <name> --local`, in
+ * drafts/) is in no manifest: it gets the next free port, in memory only.
+ */
+export function withDraft(
 	deploy: Deploy,
-	self: string,
-	dev: boolean,
-): GwaInfo => ({
-	self,
-	dev,
-	apps: deploy.apps.map(({ name, port }) => ({
-		name,
+	name: string,
+): { deploy: Deploy; port: number } {
+	if (
+		deploy.apps.some((app) => app.name === name) ||
+		!existsSync(new URL(`${name}/deno.json`, DRAFTS_DIR))
+	)
+		return { deploy, port: findApp(deploy, name).port };
+	const { http, grpc, db } = deploy.dev;
+	let port = Math.max(...deploy.apps.map((app) => app.port)) + 1;
+	while ([http, grpc, db].includes(port)) port++;
+	return {
+		deploy: { ...deploy, apps: [...deploy.apps, { name, port }] },
 		port,
-		base: appBase(name),
-		logo: `${appBase(name)}${name}.svg`,
-	})),
-	api: API_PREFIX,
-});
-
-/** Who answers a production request path. */
-export type Route =
-	| { readonly kind: "api"; readonly path: string } // the path with /api removed
-	| { readonly kind: "app"; readonly name: string }
-	| { readonly kind: "redirect"; readonly to: string }
-	| { readonly kind: "none" };
-
-export function route(deploy: Deploy, pathname: string): Route {
-	if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`))
-		return { kind: "api", path: pathname.slice(API_PREFIX.length) || "/" };
-	if (pathname === "/")
-		return { kind: "redirect", to: appBase(deploy.apps[0].name) };
-	const [, first = "", ...rest] = pathname.split("/");
-	if (!deploy.apps.some((app) => app.name === first)) return { kind: "none" };
-	return rest.length
-		? { kind: "app", name: first }
-		: { kind: "redirect", to: appBase(first) };
+	};
 }

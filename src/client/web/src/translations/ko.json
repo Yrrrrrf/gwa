@@ -1,0 +1,5 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"counter_increment": "증가",
+	"counter_reset": "초기화"
+}

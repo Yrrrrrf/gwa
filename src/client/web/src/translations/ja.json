@@ -1,0 +1,5 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"counter_increment": "増やす",
+	"counter_reset": "リセット"
+}

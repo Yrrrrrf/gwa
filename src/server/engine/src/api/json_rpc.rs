@@ -1,4 +1,4 @@
-use crate::shared::{context::Context, error::Fault};
+use crate::shared::{context::Context, database::Caller, error::Fault};
 use serde::Deserialize;
 use serde_json::{Value, json};
 #[derive(Deserialize)]
@@ -18,7 +18,7 @@ fn error(id: Value, code: i32, message: &str, data: Option<&Fault>) -> Value {
     }
     value
 }
-async fn one(context: &Context, value: Value) -> Option<Value> {
+async fn one(context: &Context, caller: &Caller, value: Value) -> Option<Value> {
     let notification = value.is_object() && value.get("id").is_none();
     let id = value.get("id").cloned().unwrap_or(Value::Null);
     let request: Request = match serde_json::from_value(value) {
@@ -30,7 +30,9 @@ async fn one(context: &Context, value: Value) -> Option<Value> {
     {
         return Some(error(Value::Null, -32600, "Invalid Request", None));
     }
-    let result = context.invoke(&request.method, request.params).await;
+    let result = context
+        .invoke_as(caller, &request.method, request.params)
+        .await;
     if notification {
         return None;
     }
@@ -48,7 +50,7 @@ async fn one(context: &Context, value: Value) -> Option<Value> {
         ),
     })
 }
-pub async fn dispatch(context: &Context, bytes: &[u8]) -> Option<Value> {
+pub async fn dispatch_as(context: &Context, caller: &Caller, bytes: &[u8]) -> Option<Value> {
     let value: Value = match serde_json::from_slice(bytes) {
         Ok(v) => v,
         Err(_) => return Some(error(Value::Null, -32700, "Parse error", None)),
@@ -59,7 +61,7 @@ pub async fn dispatch(context: &Context, bytes: &[u8]) -> Option<Value> {
         }
         let mut replies = Vec::new();
         for value in values {
-            if let Some(reply) = one(context, value).await {
+            if let Some(reply) = one(context, caller, value).await {
                 replies.push(reply);
             }
         }
@@ -69,8 +71,13 @@ pub async fn dispatch(context: &Context, bytes: &[u8]) -> Option<Value> {
             Some(Value::Array(replies))
         }
     } else {
-        one(context, value).await
+        one(context, caller, value).await
     }
+}
+
+#[cfg(test)]
+pub async fn dispatch(context: &Context, bytes: &[u8]) -> Option<Value> {
+    dispatch_as(context, &Caller::Machine, bytes).await
 }
 
 #[cfg(test)]

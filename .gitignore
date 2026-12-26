@@ -3,15 +3,15 @@
 !.gitignore
 # just remain the .env.example to show the template
 !**/.env.example
+# the server image build needs it
+!**/.containerignore
 
 # lock files (from various package managers)
 *.lock
-!/flake.lock
 
 # project generated files
 # client
 node_modules
-translations
 
 # server generated files
 target
@@ -30,5 +30,3 @@ build
 
 # some toggled ones
 docs
-skills
-

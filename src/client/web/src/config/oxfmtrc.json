@@ -10,5 +10,11 @@
 	"arrowParens": "always",
 	"bracketSameLine": false,
 	"bracketSpacing": true,
-	"ignorePatterns": ["**/.vite", "**/dist", "**/build", "**/node_modules"]
+	"ignorePatterns": [
+		"**/.vite",
+		"**/dist",
+		"**/build",
+		"**/node_modules",
+		"**/.paraglide"
+	]
 }

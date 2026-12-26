@@ -1,12 +1,12 @@
 import { assertEquals, assertThrows } from "@std/assert";
 import {
 	API_PREFIX,
-	gwaInfo,
 	loadDeploy,
 	publicOrigin,
 } from "../../../config/deploy.ts";
+import { gwaInfo } from "../../../config/app-info.ts";
 import { createClient } from "./client.ts";
-import { API_PATH, resolveEndpoints, toWebSocketUrl } from "./endpoints.ts";
+import { resolveEndpoints, toWebSocketUrl } from "./endpoints.ts";
 
 // The client holds no URLs: it takes the API from the page's origin. These tests check it
 // against deploy.toml's real origins (each app's dev port, and production), so they never repeat one.
@@ -16,9 +16,13 @@ const page = (origin: string) => ({
 	protocol: new URL(origin).protocol,
 });
 
-Deno.test("the client's /api is deploy.toml's /api (one constant on both sides)", () => {
-	assertEquals(API_PATH, API_PREFIX);
-	assertEquals(gwaInfo(deploy, deploy.apps[0].name, true).api, API_PATH);
+Deno.test("a native webview calls the full public URL it was built with", () => {
+	const cfg = resolveEndpoints(
+		{},
+		{ origin: "http://tauri.localhost", protocol: "http:" },
+		gwaInfo(deploy, deploy.apps[0].name, false, "prod", "webview").api,
+	);
+	assertEquals(cfg.apiBase, `${publicOrigin(deploy)}/api`);
 });
 
 for (const [where, origin, ws] of [
@@ -29,12 +33,13 @@ for (const [where, origin, ws] of [
 	["production", publicOrigin(deploy), "wss:"] as const,
 ]) {
 	Deno.test(`a page on the ${where} talks to /api and /api/ws on its own origin`, () => {
-		const cfg = resolveEndpoints({}, page(origin));
-		assertEquals(cfg.apiBase, `${origin}${API_PATH}`);
+		const { api } = gwaInfo(deploy, deploy.apps[0].name, true);
+		const cfg = resolveEndpoints({}, page(origin), api);
+		assertEquals(cfg.apiBase, `${origin}${API_PREFIX}`);
 		const socket = new URL(cfg.wsUrl);
 		assertEquals(
 			[socket.protocol, socket.host, socket.pathname],
-			[ws, new URL(origin).host, `${API_PATH}/ws`],
+			[ws, new URL(origin).host, `${API_PREFIX}/ws`],
 		);
 	});
 }

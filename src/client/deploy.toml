@@ -1,0 +1,6 @@
+# Web apps and their dev ports. Host, domain and server ports are in ../deploy.toml.
+# Frontends share https://<host>.<domain>/<name>/ and /api. The first app owns /.
+[apps]
+svelte = 5173
+react = 5174
+vue = 5175

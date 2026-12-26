@@ -66,7 +66,7 @@ for the self-contained server bundle and product naming.
 | `just reset` | Explicitly stop and delete development DB/artifact volumes; run again to initialize |
 | `just logs [all\|db\|engine]` | Follow existing container logs without changing configuration |
 | `just status` | Inspect both Compose projects and their pods without regenerating configuration |
-| `just prepare` | Install locked consumers, project configuration and validate Compose |
+| `just prepare` | Install test consumers, project configuration and validate Compose |
 | `just test [category]` | Build once, use an isolated project/ports/volumes, run consumers and tear down owned test storage |
 | `just test scripts/dev` | Offline process, configuration, ownership and readiness tests |
 | `just test db/migrations` | Migration retention, history, rollback and locking against a disposable DB |
@@ -79,7 +79,7 @@ for the self-contained server bundle and product naming.
 | `just db-init [dev\|prod]` | Start DB and initialize an empty database; requires the images built by `run`/`build` |
 | `just db-migrate [dev\|prod]` | Start DB, validate history and upgrade retained data; no seeds |
 | `just deploy [configured\|initialize\|upgrade\|reset]` | Validate/build, then apply the explicit production storage policy |
-| `just clean` | Remove Rust build outputs; retain locks, dependencies and data |
+| `just clean` | Remove Rust build outputs; retain dependencies and data |
 
 Unknown or empty test selections fail before containers start. Script/contract
 categories run offline. Integration consumers exclude those already-owned offline
@@ -91,13 +91,12 @@ snapshot if cleanup fails so recovery remains possible.
 
 | Edit | Settings |
 | --- | --- |
-| [Product](../deploy.toml) | Host, domain, app order, published ports and optional development bind address |
-| [Server](config/server.toml) | Request limits, workers, service switches, notification provider, logging and restart policies |
-| [Database](config/database.toml) | Database name, SurrealDB version, storage engine, schema order, readiness, seeds and data policy |
+| [Shared](../deploy.toml) | Host, domain, published ports and optional development bind address |
+| [Server](server.toml) | Profiles, database, limits, workers and services |
 | [Environment](.env.example) | Set `GWA_API_TOKEN` and `GWA_DB_PASSWORD` in the environment or a private `.env` |
 
 The resolver derives the project, namespace, origins and resource names from the
-product. The server and database each own their `[dev]` and `[prod]` sections.
+product. `[dev]` and `[prod]` hold what differs between profiles.
 To disable notifications, set `enabled = false` under `[services.notify]`.
 Keep provider settings there while they are small. Changing the database name
 selects a different database. Changing storage engines requires a data migration.

@@ -2,5 +2,3 @@
 .state/
 tests/node_modules/
 engine/target/
-!engine/Cargo.lock
-!tests/deno.lock

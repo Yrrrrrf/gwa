@@ -1,0 +1,5 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"counter_increment": "Erhöhen",
+	"counter_reset": "Zurücksetzen"
+}

@@ -8,7 +8,7 @@ menu:
 [script]
 _exec *argv:
     def --wrapped main [...argv: string] {
-        ^deno run --config tests/deno.json --frozen --allow-run --allow-read --allow-env --allow-write --allow-net jsr:@yrrrrrf/dv@0.0.4/cli ...$argv
+        ^deno run --config tests/deno.json --allow-run --allow-read --allow-env --allow-write --allow-net jsr:@yrrrrrf/dv@0.0.4/cli ...$argv
     }
 
 [private]
@@ -55,7 +55,7 @@ _environment profile="dev":
         if ($env.GWA_HOST? | default $host) != $host { error make {msg: "set dev.bind in deploy.toml, production is loopback only"} }
         # Disposable tests reserve ephemeral ports. Real deployments use the manifest exclusively.
         let overrides = [GWA_DB_PORT GWA_HTTP_PORT GWA_GRPC_PORT GWA_DB_NS GWA_DB_NAME]
-        if not $deploy.test and ($overrides | any {|key| $key in $env }) { error make {msg: "set ports in deploy.toml and database name in config/database.toml"} }
+        if not $deploy.test and ($overrides | any {|key| $key in $env }) { error make {msg: "set ports in deploy.toml and the database name in server.toml"} }
         let dbport = ($env.GWA_DB_PORT? | default $deploy.ports.db | into int)
         let httpport = ($env.GWA_HTTP_PORT? | default $deploy.ports.http | into int)
         let grpcport = ($env.GWA_GRPC_PORT? | default $deploy.ports.grpc | into int)
@@ -69,20 +69,32 @@ _environment profile="dev":
         let database = ($env.GWA_DB_NAME? | default $cfg.database.database)
         for identifier in [$ns $database] { if $identifier !~ '^[a-zA-Z_][a-zA-Z0-9_]*$' { error make {msg: "invalid database identifier"} } }
         let package = (open engine/Cargo.toml).package
-        let inputs = ([.containerignore engine/Cargo.toml engine/Cargo.lock engine/build.rs engine/engine.Dockerfile db/db.Dockerfile] | append (glob 'engine/src/**/*.rs') | append (glob 'contracts/**/*.proto') | sort)
+        let inputs = ([.containerignore engine/Cargo.toml engine/build.rs engine/engine.Dockerfile db/db.Dockerfile] | append (glob 'engine/src/**/*.rs') | append (glob "engine/Cargo.lock") | append (glob 'contracts/**/*.proto') | sort)
         let digest = ($inputs | each {|file| let relative = ($file | path expand | path relative-to (pwd)); $"($relative):((open --raw $file) | hash sha256)"} | append $cfg.database.version | str join (char newline) | hash sha256 | str substring 0..11)
         mkdir .state
         ^chmod 700 .state
         let runtime = ($".state/($project).toml" | path expand)
+        let db_internal_port = ($cfg.database.bind | split row ':' | last)
+        let db_url = ($env.GWA_DB_INTERNAL_URL? | default $"http://($project)-db:($db_internal_port)")
+        let db_runtime = {
+            url: $db_url,
+            namespace: $ns,
+            database: $database,
+            access: $cfg.database.access,
+            signup_fields: $cfg.database.signup_fields,
+            user: $cfg.database.user,
+            password_env: $cfg.database.password_env
+        }
+        let image_prefix = $deploy.host
         # Mount only runtime fields, never development credentials or tool policy.
-        let projection = ($cfg | select server worker auth services | insert profile ($cfg.profile | select name log_format))
+        let projection = ($cfg | select server worker auth services | insert database $db_runtime | insert profile ($cfg.profile | select name log_format))
         let vars = {
-            GWA_PROJECT: $project, GWA_VERSION: $package.version, GWA_IMAGE_TAG: $"($package.version)-($digest)", GWA_RUST_VERSION: $package.rust-version,
+            GWA_PROJECT: $project, GWA_IMAGE_PREFIX: $image_prefix, GWA_VERSION: $package.version, GWA_IMAGE_TAG: $"($package.version)-($digest)", GWA_RUST_VERSION: $package.rust-version,
             GWA_DB_VERSION: $cfg.database.version,
-            GWA_API_TOKEN: $token, GWA_API_TOKEN_ENV: $cfg.auth.token_env, GWA_DB_PASSWORD: $password,
+            GWA_API_TOKEN: $token, GWA_API_TOKEN_ENV: $cfg.auth.token_env, GWA_DB_PASSWORD: $password, GWA_DB_PASSWORD_ENV: $cfg.database.password_env,
             GWA_DB_USER: $cfg.database.user, GWA_DB_NS: $ns, GWA_DB_NAME: $database,
             GWA_DB_BIND: $cfg.database.bind, GWA_DB_PATH: $cfg.database.path,
-            GWA_DB_INTERNAL_PORT: ($cfg.database.bind | split row ':' | last),
+            GWA_DB_INTERNAL_PORT: $db_internal_port,
             GWA_HTTP_INTERNAL_PORT: ($cfg.server.http_bind | split row ':' | last),
             GWA_GRPC_INTERNAL_PORT: ($cfg.server.grpc_bind | split row ':' | last),
             GWA_DB_PORT: ($dbport | into string), GWA_HTTP_PORT: ($httpport | into string), GWA_GRPC_PORT: ($grpcport | into string),

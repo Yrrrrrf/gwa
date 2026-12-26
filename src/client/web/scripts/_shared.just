@@ -29,7 +29,7 @@ menu:
 _clean-tree:
     git diff --quiet || (echo "working tree dirty" && exit 1)
 
-[doc('Compile an inlang project into a paraglide runtime')]
+[doc('Compile src/translations into its typed runtime (options: project.inlang/paraglide.config.ts)')]
 [group('build')]
-_paraglide project outdir:
-    ^{{ EXEC }}@inlang/paraglide-js compile --project "{{ project }}" --outdir "{{ outdir }}" --emit-ts-declarations
+i18n:
+    ^{{ EXEC }}@inlang/paraglide-js compile --project src/translations/project.inlang

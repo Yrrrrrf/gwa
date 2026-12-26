@@ -1,21 +1,20 @@
+# What the client and the server share. Each keeps its own settings next to its code:
+#   client/deploy.toml  the web apps
+#   server/server.toml  profiles, database, limits, workers and services
+# Secrets are in none of them: set GWA_API_TOKEN and GWA_DB_PASSWORD in the environment.
+
 # One product per installation. Changing host selects a different set of volumes.
 host = "gwa"
 domain = "yrrrrrf.dev"
 
-# Frontends share https://<host>.<domain>/<name>/ and /api. The first app owns /.
-[apps]
-svelte = 5173
-react = 5174
-vue = 5175
-
-# Published loopback ports. Vite and local preview use dev.http.
+# Published loopback ports. Vite and local preview reach the API at dev.http.
 [dev]
 # bind = "192.168.1.20" # Optional LAN development. Publishes all three ports.
 http = 8080
 grpc = 50051
 db = 8000
 
-# Allocate a unique set on the Pi. Caddy uses 8080, OpenHaus 81xx, Yessyfy 82xx.
+# Use a set of ports no other product on the target machine uses.
 [prod]
 http = 8380
 grpc = 53051

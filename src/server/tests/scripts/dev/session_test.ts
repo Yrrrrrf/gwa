@@ -166,6 +166,8 @@ Deno.test("SIGTERM during startup cancels descendants before cleanup", async () 
   try {
     for (let i = 0; i < 200; i++) {
       try {
+        // The heartbeat comes after the pid: once it exists, the process is really running.
+        await Deno.stat(`${f.dir}/heartbeat`);
         pid = Number(await Deno.readTextFile(`${f.dir}/nested.pid`));
         break;
       } catch (error) {
@@ -174,7 +176,6 @@ Deno.test("SIGTERM during startup cancels descendants before cleanup", async () 
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert(pid, "nested startup process did not start");
-    await new Promise((resolve) => setTimeout(resolve, 30));
     f.child.kill("SIGTERM");
     const result = await finish(f);
     assert(result.status.success, result.error);

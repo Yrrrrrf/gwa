@@ -1,11 +1,10 @@
 import type { ComponentType, Ref } from "react";
 import type {
-	AppSwitcherProps,
 	CounterProps,
 	IconProps,
 	SdkBadgeProps,
 	ShowcaseProps,
-} from "../src/props.ts";
+} from "../../../sdk/ui/src/props.ts";
 
 type Bridge<P> = ComponentType<
 	P & {
@@ -23,9 +22,8 @@ export declare const Counter: Bridge<
 	}
 >;
 export declare const Icon: Bridge<IconProps>;
-export declare const AppSwitcher: Bridge<AppSwitcherProps>;
 export declare const SdkBadge: Bridge<SdkBadgeProps>;
 export declare const Showcase: Bridge<ShowcaseProps>;
 
 // Plain function: arkano only transforms .svelte files, so it passes through as-is.
-export { setFavicon } from "../src/favicon.ts";
+export { setFavicon } from "../../../sdk/ui/src/favicon.ts";

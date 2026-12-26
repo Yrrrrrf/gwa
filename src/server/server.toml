@@ -1,0 +1,45 @@
+# Server settings. Host, domain and published ports are in ../deploy.toml.
+
+[dev]
+log_format = "pretty"
+restart_policy = "no"
+seed = "development"
+data_policy = "upgrade" # "reset" recreates the database on every run: disposable data only.
+
+[prod]
+log_format = "json"
+restart_policy = "unless-stopped"
+seed = ""
+data_policy = "upgrade"
+
+[database]
+name = "main"
+version = "3.3.0"
+engine = "surrealkv"
+access = "account" # The SurrealDB record access (and its table) behind /auth/*.
+signup_fields = [] # Extra account fields /auth/signup may set, besides email and password.
+definition_order = ["tables", "fields", "indexes", "functions", "events", "access"]
+readiness_timeout_seconds = 60
+readiness_delay_ms = 500
+
+# From here on, the Rust engine reads these tables as they are and validates them on start
+# (engine/src/shared/config.rs). A new setting needs only this file and its Rust field.
+[server]
+max_body_bytes = 65536
+operation_timeout_seconds = 10
+shutdown_timeout_seconds = 15
+# NOTE: lets apps packaged with gwa-native (tauri://localhost and its Windows/Android forms) call
+# this API from their webview. Set it to false when you ship no packaged app.
+allow_webview_origins = true
+
+[worker]
+capacity = 32
+retained_jobs = 256
+
+[services.notify]
+enabled = true
+provider = "file"
+webhook_url = ""
+
+[services.report]
+enabled = true

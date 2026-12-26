@@ -1,5 +1,14 @@
 {
 	"$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
-	"entry": ["sdk/**", "apps/**"],
-	"ignorePatterns": ["config/**"]
+	"entry": [
+		"sdk/*/vite.config.ts",
+		"{apps,drafts}/*/vite.config.mts",
+		"{apps,drafts}/*/src/routes/**",
+		"apps/*/src/main.{ts,tsx}"
+	],
+	"ignorePatterns": ["config/**", "translations/**", "**/*.d.ts"],
+	"ignoreUnresolvedImports": ["@i18n/*"],
+	"rules": {
+		"unlisted-dependencies": "off"
+	}
 }

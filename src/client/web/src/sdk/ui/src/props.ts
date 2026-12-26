@@ -13,11 +13,6 @@ export interface IconProps {
 	onselect?: (route: string) => void;
 }
 
-export interface AppSwitcherProps {
-	/** How often to re-check the apps and the API, in ms (default 5000). */
-	every?: number;
-}
-
 export interface SdkBadgeProps {
 	label?: string;
 	status?: string;

@@ -26,6 +26,22 @@ export interface OperationsList {
 	readonly operations: readonly string[];
 }
 
+export interface AuthCredentials {
+	readonly email: string;
+	readonly password: string;
+	readonly [key: string]: unknown;
+}
+
+export interface AuthTokenResult {
+	readonly access: string;
+	readonly actor: string;
+}
+
+export interface AuthSessionResult<TAccount = Record<string, unknown>> {
+	readonly actor: string;
+	readonly account: TAccount;
+}
+
 export interface SocketHandlers {
 	readonly onMessage?: (payload: unknown) => void;
 	readonly onClose?: (event: CloseEvent) => void;
@@ -42,6 +58,11 @@ export interface GwaClient {
 	readonly endpoints: EndpointConfig;
 	health(): Promise<HealthProbe>;
 	ready(): Promise<ReadyProbe>;
+	signup(credentials: AuthCredentials): Promise<AuthTokenResult>;
+	signin(credentials: AuthCredentials): Promise<AuthTokenResult>;
+	session<TAccount = Record<string, unknown>>(): Promise<
+		AuthSessionResult<TAccount>
+	>;
 	operations(): Promise<OperationsList>;
 	invoke<TResult = unknown>(
 		service: string,
@@ -54,6 +75,7 @@ export interface GwaClient {
 		id?: string | number,
 	): Promise<TResult>;
 	artifactUrl(id: string): string;
+	downloadArtifact(id: string): Promise<Blob>;
 	connectSocket(handlers?: SocketHandlers): Promise<SocketSession>;
 }
 
@@ -219,13 +241,15 @@ export function createClient(options: ClientOptions = {}): GwaClient {
 				headers: auth ? buildHeaders(options.getToken) : {},
 			}),
 		);
-	const post = async <T>(path: string, body: unknown) =>
+	const post = async <T>(path: string, body: unknown, auth = true) =>
 		parseJson<T>(
 			await fetchFn(at(path), {
 				method: "POST",
-				headers: buildHeaders(options.getToken, {
-					"Content-Type": "application/json",
-				}),
+				headers: auth
+					? buildHeaders(options.getToken, {
+							"Content-Type": "application/json",
+						})
+					: { "Content-Type": "application/json" },
 				body: JSON.stringify(body),
 			}),
 		);
@@ -234,6 +258,12 @@ export function createClient(options: ClientOptions = {}): GwaClient {
 		endpoints,
 		health: () => get<HealthProbe>("/health"),
 		ready: () => get<ReadyProbe>("/ready"),
+		signup: (credentials) =>
+			post<AuthTokenResult>("/auth/signup", credentials, false),
+		signin: (credentials) =>
+			post<AuthTokenResult>("/auth/signin", credentials, false),
+		session: <TAccount = Record<string, unknown>>() =>
+			get<AuthSessionResult<TAccount>>("/auth/session", true),
 		operations: () => get<OperationsList>("/operations", true),
 		invoke: <TResult = unknown>(
 			service: string,
@@ -261,6 +291,13 @@ export function createClient(options: ClientOptions = {}): GwaClient {
 			return reply.result as TResult;
 		},
 		artifactUrl: (id: string) => at(`/artifacts/${segment(id)}`),
+		async downloadArtifact(id: string) {
+			const response = await fetchFn(at(`/artifacts/${segment(id)}`), {
+				headers: buildHeaders(options.getToken),
+			});
+			if (!response.ok) throw await readFault(response);
+			return await response.blob();
+		},
 		connectSocket(handlers: SocketHandlers = {}) {
 			const token = options.getToken?.();
 			if (!token) return Promise.reject(SOCKET_FAULTS.noToken());

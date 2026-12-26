@@ -1,9 +1,9 @@
 # Foreground server-only session: one DB pod, one Rust engine pod.
 run:
-    deno run --config tests/deno.json --frozen --allow-read --allow-write=.state --allow-env --allow-run scripts/runtime.ts run dev
+    deno run --config tests/deno.json --allow-read --allow-write=.state --allow-env --allow-run scripts/runtime.ts run dev
 
 stop:
-    deno run --config tests/deno.json --frozen --allow-read --allow-write=.state --allow-env --allow-run scripts/runtime.ts stop dev
+    deno run --config tests/deno.json --allow-read --allow-write=.state --allow-env --allow-run scripts/runtime.ts stop dev
 
 # Explicitly destructive development operation; ordinary run preserves data.
 [script]
@@ -11,10 +11,10 @@ reset:
     ^just _environment dev
     ^just _reset dev
 
-# Install locked consumers and validate both projections without starting workloads.
+# Install test consumers and validate both projections without starting workloads.
 [script]
 prepare:
-    ^deno install --config tests/deno.json --frozen
+    ^deno install --config tests/deno.json
     ^just _environment dev
     ^just _compose dev db config --quiet
     ^just _compose dev engine config --quiet
@@ -34,6 +34,6 @@ status:
     let project = (^just _project dev | str trim)
     ^podman pod ps --filter $"label=gwa_project=($project)"
 
-# Generated outputs only; no data/locks/dependencies are removed.
+# Generated outputs only; no data or dependencies are removed.
 clean:
     cargo clean --manifest-path engine/Cargo.toml

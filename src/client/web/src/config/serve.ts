@@ -1,17 +1,20 @@
 // serve.ts: local production preview. Serves every app's build and the API on one origin, from deploy.toml:
-//   /<app>/*  → build/<app>/<version>/spa/ (its files, else its index.html: SPA routes)
-//   /api/*    → deploy.toml dev.http, without the /api prefix (HTTP and WebSockets)
-//   /         → the first app;  /<app> → /<app>/;  anything else → 404
-// Run with `just serve` or `just preview`. On the Pi, Caddy implements these routes.
+//   /<app>/*  → build/<app>/<version>/[env/]spa/ (its files, else its index.html: SPA routes)
+//   /api/*    → local engine by default (`GWA_PREVIEW_API=local`), or public gateway (`GWA_PREVIEW_API=production`)
+//   /         → the first app;  /<app> → /<app>/;  /favicon.ico → first app's SVG;  anything else → 404
+// Run with `just serve` or `just preview`. On an edge host, Caddy implements these routes.
 // In dev there is nothing to serve: each app is its own `vite dev` (`just run`).
 import { serveDir, serveFile } from "@std/http/file-server";
+import { buildDir, type BuildEnvironment, buildEnvironment } from "./build.ts";
 import {
 	API_PREFIX,
-	upstream,
+	appBase,
+	appIcon,
 	APPS_DIR,
 	type Deploy,
 	loadDeploy,
-	route,
+	publicOrigin,
+	upstream,
 } from "./deploy.ts";
 
 /** Where each app's build is: a folder holding its index.html. */
@@ -26,6 +29,44 @@ const text = (status: number, body: string, headers: HeadersInit = {}) =>
 		headers: { "Content-Type": "text/plain; charset=utf-8", ...headers },
 	});
 
+/** Join `route()`'s normalized API suffix (`/`, `/ready`) onto either a local origin or public `/api` base. */
+export function joinApiUpstream(
+	apiBase: string,
+	incomingPathname: string,
+	strippedPath: string,
+	search: string,
+): string {
+	const base = apiBase.replace(/\/$/, "");
+	const bareApi = incomingPathname === API_PREFIX;
+	const suffix = bareApi
+		? base.endsWith(API_PREFIX)
+			? ""
+			: "/"
+		: strippedPath;
+	return `${base}${suffix}${search}`;
+}
+
+/** Who answers a production request path. */
+export type Route =
+	| { readonly kind: "api"; readonly path: string } // the path with /api removed
+	| { readonly kind: "app"; readonly name: string }
+	| { readonly kind: "redirect"; readonly to: string }
+	| { readonly kind: "none" };
+
+export function route(deploy: Deploy, pathname: string): Route {
+	if (pathname === API_PREFIX || pathname.startsWith(`${API_PREFIX}/`))
+		return { kind: "api", path: pathname.slice(API_PREFIX.length) || "/" };
+	if (pathname === "/")
+		return { kind: "redirect", to: appBase(deploy.apps[0].name) };
+	if (pathname === "/favicon.ico")
+		return { kind: "redirect", to: appIcon(deploy.apps[0].name) };
+	const [, first = "", ...rest] = pathname.split("/");
+	if (!deploy.apps.some((app) => app.name === first)) return { kind: "none" };
+	return rest.length
+		? { kind: "app", name: first }
+		: { kind: "redirect", to: appBase(first) };
+}
+
 /** The request handler: pure routing over `builds` and the API at `api`. */
 export function createHandler(
 	deploy: Deploy,
@@ -37,7 +78,7 @@ export function createHandler(
 		const target = route(deploy, url.pathname);
 		switch (target.kind) {
 			case "api": {
-				const to = `${api}${target.path}${url.search}`;
+				const to = joinApiUpstream(api, url.pathname, target.path, url.search);
 				return request.headers.get("upgrade")?.toLowerCase() === "websocket"
 					? forwardSocket(request, to)
 					: forwardHttp(request, to);
@@ -73,6 +114,7 @@ async function forwardHttp(
 			headers,
 			body: request.body,
 			redirect: "manual",
+			signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
 		});
 		return new Response(response.body, {
 			status: response.status,
@@ -93,9 +135,13 @@ function forwardSocket(request: Request, target: string): Response {
 		request,
 		protocols[0] ? { protocol: protocols[0] } : {},
 	);
-	const upstream = new WebSocket(target.replace(/^http/, "ws"), protocols);
-	upstream.binaryType = "arraybuffer";
+	const upstreamSocket = new WebSocket(
+		target.replace(/^http/, "ws"),
+		protocols,
+	);
+	upstreamSocket.binaryType = "arraybuffer";
 	const waiting: (string | ArrayBufferLike | Blob | ArrayBufferView)[] = [];
+	const MAX_WAITING = 64;
 	// Only 1000 and 3000-4999 may be sent by an endpoint; anything else becomes a normal close.
 	const closeCode = (code: number) =>
 		code === 1000 || (code >= 3000 && code < 5000) ? code : 1000;
@@ -106,17 +152,24 @@ function forwardSocket(request: Request, target: string): Response {
 		)
 			ws.close(closeCode(code), reason);
 	};
-	upstream.onopen = () => waiting.splice(0).forEach((m) => upstream.send(m));
-	socket.onmessage = (e) =>
-		upstream.readyState === WebSocket.OPEN
-			? upstream.send(e.data)
-			: waiting.push(e.data);
-	upstream.onmessage = (e) =>
+	upstreamSocket.onopen = () =>
+		waiting.splice(0).forEach((m) => upstreamSocket.send(m));
+	socket.onmessage = (e) => {
+		if (upstreamSocket.readyState === WebSocket.OPEN) {
+			upstreamSocket.send(e.data);
+		} else if (waiting.length < MAX_WAITING) {
+			waiting.push(e.data);
+		} else {
+			close(socket, 1013, "handshake queue full");
+			close(upstreamSocket, 1000);
+		}
+	};
+	upstreamSocket.onmessage = (e) =>
 		socket.readyState === WebSocket.OPEN && socket.send(e.data);
-	socket.onclose = (e) => close(upstream, e.code, e.reason);
-	upstream.onclose = (e) => close(socket, e.code, e.reason);
-	socket.onerror = () => close(upstream);
-	upstream.onerror = () => close(socket, 1011);
+	socket.onclose = (e) => close(upstreamSocket, e.code, e.reason);
+	upstreamSocket.onclose = (e) => close(socket, e.code, e.reason);
+	socket.onerror = () => close(upstreamSocket);
+	upstreamSocket.onerror = () => close(socket, 1011);
 	return response;
 }
 
@@ -154,17 +207,29 @@ async function serveBuild(
 	return response;
 }
 
-/** Each app's current build: build/<app>/<version>/spa/, the version from its deno.json. */
-const currentBuilds: Builds = (name) => {
-	const manifest = new URL(`${name}/deno.json`, APPS_DIR);
-	const { version } = JSON.parse(Deno.readTextFileSync(manifest)) as {
-		version: string;
+/** Each app's current build for `env` (default `prod`). */
+export const buildsFor =
+	(env: BuildEnvironment = "prod"): Builds =>
+	(name) => {
+		const manifest = new URL(`${name}/deno.json`, APPS_DIR);
+		const { version } = JSON.parse(Deno.readTextFileSync(manifest)) as {
+			version: string;
+		};
+		return buildDir(name, version, env);
 	};
-	return new URL(`../../build/${name}/${version}/spa`, APPS_DIR).pathname;
-};
 
 if (import.meta.main) {
 	const deploy = loadDeploy();
+	const mode = Deno.env.get("GWA_PREVIEW_API") ?? "local";
+	if (mode !== "local" && mode !== "production")
+		throw new Error(
+			`GWA_PREVIEW_API must be local or production (got "${mode}")`,
+		);
+	const buildEnv = buildEnvironment();
+	const api =
+		mode === "local"
+			? upstream(deploy.dev)
+			: `${publicOrigin(deploy)}${API_PREFIX}`;
 	// Vite's own preview port; per machine, GWA_SERVE_PORT picks another.
 	const port = Number(Deno.env.get("GWA_SERVE_PORT") || 4173);
 	if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -172,7 +237,7 @@ if (import.meta.main) {
 	try {
 		Deno.serve(
 			{ hostname: "127.0.0.1", port, onListen: () => {} },
-			createHandler(deploy, currentBuilds),
+			createHandler(deploy, buildsFor(buildEnv), api),
 		);
 	} catch (error) {
 		if (!(error instanceof Deno.errors.AddrInUse)) throw error;
@@ -182,7 +247,9 @@ if (import.meta.main) {
 		Deno.exit(1);
 	}
 	const origin = `http://127.0.0.1:${port}`;
-	console.log(`\nGWA serve (production builds): ${origin}/`);
+	console.log(`\nGWA serve (${buildEnv} builds, ${mode} API): ${origin}/`);
 	for (const { name } of deploy.apps) console.log(`  ${origin}/${name}/`);
-	console.log(`  ${origin}${API_PREFIX}/*  → ${upstream(deploy.dev)}\n`);
+	console.log(
+		`  ${origin}${API_PREFIX}/*  → ${api}${mode === "production" ? "/* (LIVE PRODUCTION WRITES POSSIBLE)" : "/* (local)"}\n`,
+	);
 }

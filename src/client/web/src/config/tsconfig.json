@@ -14,10 +14,11 @@
 		"forceConsistentCasingInFileNames": true,
 		"resolveJsonModule": true,
 		"paths": {
-			"@sdk": ["../sdk/mod.ts"],
+			"@sdk/ui": ["${configDir}/src/ui.d.ts", "../sdk/ui/src/mod.ts"],
 			"@sdk/*": ["../sdk/*/src/mod.ts"],
-			"#lib": ["./src/lib/mod.ts"],
-			"#lib/*": ["./src/lib/*"]
+			"@i18n/*": ["../translations/.paraglide/*.js"],
+			"#lib": ["${configDir}/src/lib/mod.ts"],
+			"#lib/*": ["${configDir}/src/lib/*"]
 		}
 	},
 	"exclude": [

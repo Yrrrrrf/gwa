@@ -10,12 +10,24 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
-fn authorize(context: &Context, headers: &HeaderMap) -> Result<(), Fault> {
+fn authorize_machine(context: &Context, headers: &HeaderMap) -> Result<(), Fault> {
     context.bearer(
         headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()),
     )
+}
+async fn authenticate(
+    context: &Context,
+    headers: &HeaderMap,
+) -> Result<crate::shared::database::Caller, Fault> {
+    context
+        .authenticate_bearer(
+            headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok()),
+        )
+        .await
 }
 async fn cors(State(context): State<Arc<Context>>, request: Request, next: Next) -> Response {
     let allowed_origin = request
@@ -73,6 +85,9 @@ pub fn router(context: Arc<Context>) -> Router {
     Router::new()
         .route("/health", get(|| async { Json(json!({"alive":true})) }))
         .route("/ready", get(ready))
+        .route("/auth/signup", post(signup))
+        .route("/auth/signin", post(signin))
+        .route("/auth/session", get(session))
         .route("/operations", get(list))
         .route("/operations/{service}/{operation}", post(invoke))
         .route("/rpc", post(rpc))
@@ -84,7 +99,7 @@ pub fn router(context: Arc<Context>) -> Router {
         .with_state(context)
 }
 async fn ready(State(context): State<Arc<Context>>) -> impl IntoResponse {
-    let ready = context.ready.get();
+    let ready = context.is_ready().await;
     (
         if ready {
             StatusCode::OK
@@ -94,12 +109,39 @@ async fn ready(State(context): State<Arc<Context>>) -> impl IntoResponse {
         Json(json!({"ready":ready})),
     )
 }
+async fn signup(State(context): State<Arc<Context>>, body: Bytes) -> Result<Json<Value>, Fault> {
+    let payload = serde_json::from_slice(&body).map_err(|e| Fault::invalid(e.to_string()))?;
+    let result = context
+        .require_database()?
+        .authenticate_record("signup", payload)
+        .await?;
+    Ok(Json(result))
+}
+async fn signin(State(context): State<Arc<Context>>, body: Bytes) -> Result<Json<Value>, Fault> {
+    let payload = serde_json::from_slice(&body).map_err(|e| Fault::invalid(e.to_string()))?;
+    let result = context
+        .require_database()?
+        .authenticate_record("signin", payload)
+        .await?;
+    Ok(Json(result))
+}
+async fn session(
+    State(context): State<Arc<Context>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Fault> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let result = context.require_database()?.session(token).await?;
+    Ok(Json(result))
+}
 async fn list(
     State(context): State<Arc<Context>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, Fault> {
-    authorize(&context, &headers)?;
-    Ok(Json(json!({"operations":context.names()})))
+    let caller = authenticate(&context, &headers).await?;
+    Ok(Json(json!({"operations":context.names_for(&caller)})))
 }
 async fn invoke(
     State(context): State<Arc<Context>>,
@@ -107,11 +149,11 @@ async fn invoke(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>, Fault> {
-    authorize(&context, &headers)?;
+    let caller = authenticate(&context, &headers).await?;
     let payload = serde_json::from_slice(&body).map_err(|e| Fault::invalid(e.to_string()))?;
     Ok(Json(
         context
-            .invoke(&format!("{service}.{operation}"), payload)
+            .invoke_as(&caller, &format!("{service}.{operation}"), payload)
             .await?,
     ))
 }
@@ -120,18 +162,20 @@ async fn rpc(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Fault> {
-    authorize(&context, &headers)?;
-    Ok(match super::json_rpc::dispatch(&context, &body).await {
-        Some(reply) => Json(reply).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
-    })
+    let caller = authenticate(&context, &headers).await?;
+    Ok(
+        match super::json_rpc::dispatch_as(&context, &caller, &body).await {
+            Some(reply) => Json(reply).into_response(),
+            None => StatusCode::NO_CONTENT.into_response(),
+        },
+    )
 }
 async fn artifact(
     State(context): State<Arc<Context>>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, Fault> {
-    authorize(&context, &headers)?;
+    authorize_machine(&context, &headers)?;
     let (stem, extension) = id
         .rsplit_once('.')
         .ok_or_else(|| Fault::invalid("invalid artifact name"))?;
@@ -249,5 +293,219 @@ mod tests {
                 "{method} {path}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn record_auth_proxy_blocks_reserved_fields_and_handles_non_json_401() {
+        // Fake SurrealDB HTTP server verifying status-before-JSON on 401/403 and record auth flow.
+        let fake_db = Router::new()
+            .route(
+                "/signup",
+                post(|Json(body): Json<Value>| async move {
+                    assert_eq!(body["NS"], "gwa");
+                    assert_eq!(body["DB"], "main");
+                    assert_eq!(body["AC"], "account");
+                    assert_eq!(body["pass"], "secret-pass");
+                    if body["email"] == "taken@example.test" {
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({"details": "index already contains taken@example.test"})),
+                        )
+                            .into_response();
+                    }
+                    Json(json!({"token": "valid-jwt"})).into_response()
+                }),
+            )
+            .route(
+                "/signin",
+                post(|Json(body): Json<Value>| async move {
+                    if body["pass"] != "secret-pass" {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({"details": "There was a problem with authentication"})),
+                        )
+                            .into_response();
+                    }
+                    Json(json!({"token": "valid-jwt"})).into_response()
+                }),
+            )
+            .route(
+                "/rpc",
+                post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                    let auth = headers
+                        .get(header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    // Simulate SurrealDB 4.x returning a plain-text (non-JSON) 401 on revoked JWT!
+                    if auth == "Bearer revoked-jwt" {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            "There was a problem with authentication",
+                        )
+                            .into_response();
+                    }
+                    let sql = body["params"][0].as_str().unwrap_or("");
+                    if sql.contains("RETURN true") {
+                        return Json(json!({"result": [{"status": "OK", "result": true}]}))
+                            .into_response();
+                    }
+                    if auth == "Bearer valid-jwt" {
+                        if sql.contains("OMIT pass FROM ONLY $auth.id") {
+                            return Json(json!({
+                                "result": [
+                                    {"status": "OK", "result": "account:alice"},
+                                    {
+                                        "status": "OK",
+                                        "result": {
+                                            "actor": "account:alice",
+                                            "account": {"id": "account:alice", "email": "alice@example.test"}
+                                        }
+                                    }
+                                ]
+                            }))
+                            .into_response();
+                        }
+                        if sql.contains("record::tb($auth.id)") {
+                            return Json(
+                                json!({"result": [{"status": "OK", "result": "account:alice"}]}),
+                            )
+                            .into_response();
+                        }
+                        if sql.contains("CREATE ONLY item") {
+                            return Json(json!({
+                                "result": [{
+                                    "status": "OK",
+                                    "result": {"id": "item:1", "owner": "account:alice", "title": "Note"}
+                                }]
+                            }))
+                            .into_response();
+                        }
+                    }
+                    (StatusCode::UNAUTHORIZED, "UNAUTHENTICATED").into_response()
+                }),
+            );
+        let db_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let db_addr = db_listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(db_listener, fake_db).await.unwrap() });
+
+        // SAFETY: isolated test variable name not read concurrently elsewhere.
+        unsafe {
+            std::env::set_var("GWA_TEST_DB_PASS", "test-db-password");
+        }
+        let mut config = crate::shared::config::fixture();
+        config.database = Some(crate::shared::config::Database {
+            url: format!("http://{db_addr}"),
+            namespace: "gwa".into(),
+            database: "main".into(),
+            access: "account".into(),
+            user: "root".into(),
+            password_env: "GWA_TEST_DB_PASS".into(),
+            signup_fields: vec![],
+        });
+        let registry = Arc::new(crate::service::registry(&config).unwrap());
+        let cancellation = CancellationToken::new();
+        let (queue, _runner) = crate::worker::runner::create(
+            1,
+            2,
+            registry.clone(),
+            Duration::from_secs(2),
+            cancellation.clone(),
+        );
+        let context = Arc::new(Context::new(
+            config,
+            registry,
+            queue,
+            cancellation,
+            "machine-token".into(),
+        ));
+        context.ready.set(true);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router(context)).await.unwrap() });
+
+        let client = reqwest::Client::new();
+        // 1. /ready probes SurrealDB and succeeds
+        let ready_res = client
+            .get(format!("http://{addr}/ready"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ready_res.status(), StatusCode::OK);
+
+        // 2. Reserved keys (`ns`, `db`, `ac`, `sc`, `user`) are rejected with 400 invalid
+        for bad_key in ["ns", "DB", "Ac", "sc", "USER"] {
+            let res = client
+                .post(format!("http://{addr}/auth/signup"))
+                .json(&json!({bad_key: "root", "email": "a@b.test", "password": "secret-pass"}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST, "key {bad_key}");
+        }
+
+        // 3. Signup with `password` maps to `pass`, injects NS/DB/AC, and verifies actor
+        let signup_res = client
+            .post(format!("http://{addr}/auth/signup"))
+            .json(&json!({"email": "alice@example.test", "password": "secret-pass"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(signup_res.status(), StatusCode::OK);
+        let auth_body: Value = signup_res.json().await.unwrap();
+        assert_eq!(auth_body["access"], "valid-jwt");
+        assert_eq!(auth_body["actor"], "account:alice");
+
+        // 4. Duplicate signup maps to 409 conflict
+        let dup_res = client
+            .post(format!("http://{addr}/auth/signup"))
+            .json(&json!({"email": "taken@example.test", "password": "secret-pass"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dup_res.status(), StatusCode::CONFLICT);
+
+        // 5. Session with valid JWT returns account without `pass`, and record JWT can invoke `item.create`
+        //    while machine-only `notify.send` returns 403 forbidden!
+        let session_res = client
+            .get(format!("http://{addr}/auth/session"))
+            .bearer_auth("valid-jwt")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(session_res.status(), StatusCode::OK);
+        let session_body: Value = session_res.json().await.unwrap();
+        assert_eq!(session_body["actor"], "account:alice");
+        assert_eq!(session_body["account"]["email"], "alice@example.test");
+        assert!(session_body["account"].get("pass").is_none());
+
+        let create_item_res = client
+            .post(format!("http://{addr}/operations/item/create"))
+            .bearer_auth("valid-jwt")
+            .json(&json!({"title": "Note"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_item_res.status(), StatusCode::OK);
+
+        let forbidden_machine_res = client
+            .post(format!("http://{addr}/operations/notify/send"))
+            .bearer_auth("valid-jwt")
+            .json(&json!({"recipient": "a@b.test", "subject": "hi", "body": "x"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forbidden_machine_res.status(), StatusCode::FORBIDDEN);
+
+        // 6. Revoked JWT returning non-JSON 401 from SurrealDB yields 401 unauthorized (NOT 500!)
+        let revoked_res = client
+            .get(format!("http://{addr}/auth/session"))
+            .bearer_auth("revoked-jwt")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(revoked_res.status(), StatusCode::UNAUTHORIZED);
+        let revoked_body: Value = revoked_res.json().await.unwrap();
+        assert_eq!(revoked_body["code"], "unauthorized");
     }
 }

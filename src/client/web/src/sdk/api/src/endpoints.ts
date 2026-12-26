@@ -2,9 +2,7 @@
 // both forward /api/* to the server from deploy.toml. So the client holds no URLs at all: it derives
 // them from where the page is. Outside a page (tests, tools), pass the API's root explicitly.
 
-/** The API's path on the page's origin (deploy.ts API_PREFIX; also GwaInfo.api). */
-import { API_PREFIX as API_PATH } from "../../../../../../config/paths.ts";
-export { API_PATH };
+import { gwa } from "@sdk/core";
 
 export interface EndpointConfig {
 	/** The API's root, absolute, no trailing slash: <page origin>/api, or the override. */
@@ -46,9 +44,12 @@ export function resolveEndpoints(
 	overrides: EndpointOverrides = {},
 	page: PageLocation | undefined = (globalThis as { location?: PageLocation })
 		.location,
+	/** "/api", or the full public URL in a native webview: GwaInfo.api. */
+	api?: string,
 ): EndpointConfig {
 	const raw =
-		overrides.apiBase ?? (page ? `${page.origin}${API_PATH}` : undefined);
+		overrides.apiBase ??
+		(page ? new URL(api ?? gwa().api, page.origin).href : undefined);
 	if (raw === undefined)
 		throw new Error(
 			`No page to take the API from: pass endpoints.apiBase (e.g. http://127.0.0.1:8080)`,

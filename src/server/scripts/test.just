@@ -8,7 +8,7 @@ test category="all":
         let selected = ((glob $"($path)/**/*.hurl") | append (glob $"($path)/**/*_test.ts"))
         if ($selected | is-empty) { error make {msg: "test selection contains no tests"} }
         if ($category | str starts-with scripts) or ($category | str starts-with engine/shared) {
-            ^deno test --config tests/deno.json --frozen --allow-read --allow-write=.state --allow-env --allow-run --allow-net $path
+            ^deno test --config tests/deno.json --allow-read --allow-write=.state --allow-env --allow-run --allow-net $path
             return
         }
         $env.GWA_PROJECT = $"gwa-test-(random uuid | str substring 0..7)"
@@ -55,8 +55,8 @@ _consumer category project:
             ^just _exec exec --title 'HURL CONSUMERS' -- hurl --test --connect-timeout 3 --max-time 15 --variable $"db_url=($env.GWA_DB_URL)" --variable $"http_url=($env.GWA_HTTP_URL)" --variable $"db_user=($env.GWA_DB_USER)" --variable $"namespace=($env.GWA_DB_NS)" --variable $"database=($env.GWA_DB_NAME)" ...$hurls
         }
         let typescripts = (glob $"($path)/**/*_test.ts" | where {|file| $file !~ "/tests/(scripts/|engine/shared/)" } | sort)
-        if ($typescripts | is-not-empty) { ^just _exec exec --title 'DENO CONSUMERS' -- deno test --config tests/deno.json --frozen --allow-read --allow-write=.state --allow-env --allow-net --allow-run ...$typescripts }
+        if ($typescripts | is-not-empty) { ^just _exec exec --title 'DENO CONSUMERS' -- deno test --config tests/deno.json --allow-read --allow-write=.state --allow-env --allow-net --allow-run ...$typescripts }
     }
 
 test-unit:
-    just _exec exec --title 'RUST UNIT' -- cargo test --locked --manifest-path engine/Cargo.toml
+    just _exec exec --title 'RUST UNIT' -- cargo test --manifest-path engine/Cargo.toml

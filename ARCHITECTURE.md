@@ -2,13 +2,16 @@
 
 A **product** is one installation of GWA. It has a public hostname, one or more
 independently built web apps, a Rust engine and a private SurrealDB instance.
-[**src/deploy.toml**](src/deploy.toml) defines the product. Start there to change
-its name, ports or apps. Server and database policy live in the two files below.
+[**src/deploy.toml**](src/deploy.toml) holds what the client and the server share:
+its name and ports. Each side keeps its own settings:
+[**src/client/deploy.toml**](src/client/deploy.toml) lists the web apps and
+[**src/server/server.toml**](src/server/server.toml) configures the server.
 
 The current template ships SvelteKit, React and Vue apps. They share an SDK and
-reach the engine through `/api`. **The engine has no database client yet.** The
-server scripts initialize and migrate SurrealDB separately. This distinction
-matters when interpreting readiness and deciding where data persists.
+reach the engine through `/api`. **The Rust engine connects to private SurrealDB**
+over the internal Podman network, proxies record authentication (`/auth/signup`,
+`/auth/signin`, `/auth/session`) without exposing SurrealDB `/rpc` publicly, and
+probes SurrealDB on `/ready`.
 
 ## How a request travels
 
@@ -45,30 +48,32 @@ that the hostname is live.
 
 | Authoritative input | What it controls |
 | --- | --- |
-| [Product manifest](src/deploy.toml) | `host`, `domain`, ordered apps, published dev and prod ports and optional LAN binding |
+| [Shared manifest](src/deploy.toml) | `host`, `domain`, published ports and optional LAN binding |
+| [Client manifest](src/client/deploy.toml) | Ordered web apps and their dev ports |
+| [Server manifest](src/server/server.toml) | Profiles, database, request limits, workers and services |
+| [Translations](src/client/web/src/translations/) | Languages (`project.inlang/settings.json`) and one JSON file of texts per language |
+| [Import paths](src/client/web/src/config/tsconfig.json) | `@sdk/*`, `@i18n/*` and `#lib`, for TypeScript and Vite alike |
 | [Web app manifests](src/client/web/src/apps/) | Each app's package name, version and dependencies |
-| [Server policy](src/server/config/server.toml) | Request limits, workers, services, providers, logging and restart behavior |
-| [Database policy](src/server/config/database.toml) | Database name, SurrealDB version, storage engine, schema order, readiness, seeds and migration policy |
 | [Runtime environment](src/server/.env.example) | Production API token and database password |
 | [Protobuf contracts](src/server/contracts/) | Service messages and the generic gRPC interface |
 | [SurrealQL](src/server/db/) | Database baseline, migration history, seed data and lifecycle queries |
 | Companion NixOS repository | Machine configuration, tunnel, Caddy, deployment directories and host-wide collision checks |
 
-[Shared validation](src/config/deploy.ts) rejects unknown settings, invalid
+[Shared validation](src/config/deploy.ts) rejects unknown tables, invalid
 names, the reserved app name `api` and conflicting ports. App ports share the
 development port space with HTTP, gRPC and SurrealDB. Production ports are
-checked separately because the target can be another machine.
+checked separately because the target can be another machine. The `[server]`,
+`[worker]` and `[services.*]` tables pass through untouched to the Rust engine,
+which [validates them on start](src/server/engine/src/shared/config.rs).
 
-The same manifest reaches three consumers.
+The manifests reach three consumers.
 
 1. **Web builds** use the [web adapter](src/client/web/src/config/deploy.ts) to
    verify each app's directory, package name and logo. Vite injects public app
    metadata and the API prefix into the bundle as `__GWA__`.
 2. **Server startup** uses the [Deno resolver](src/config/resolve.ts) and
-   [Nushell recipes](src/server/scripts/_shared.just) to combine product settings
-   with [server policy](src/config/server.ts), [database policy](src/config/database.ts)
-   and runtime credentials. Only the server reads the two policy files. Internal
-   container ports stay fixed when published ports change.
+   [Nushell recipes](src/server/scripts/_shared.just) to combine the manifest
+   with runtime credentials. Internal container ports stay fixed when published ports change.
 3. **Pi registration** uses `just pi-manifest` to export a nonsecret JSON record
    for NixOS. Regenerate it when the hostname, app list or production ports change.
 
@@ -97,19 +102,21 @@ remain independent of published host ports.
 ## Web apps and SDK
 
 [The Vite factory](src/client/web/src/config/app.config.ts) sets each app's base
-path, strict dev port, proxy, SDK aliases and build output. SvelteKit also uses
-that base for its static adapter. Each app produces
-`src/client/web/build/<name>/<version>/spa/` and publishes `version.json`.
+path, strict dev port, proxy, Paraglide i18n compilation, SDK aliases and build
+output. SvelteKit also uses that base for its static adapter. Production web
+builds land in `src/client/web/build/<name>/<version>/spa/` (while non-prod
+`VITE_GWA_ENVIRONMENT=demo|dev` builds land in `.../<env>/spa/` and `GWA_NATIVE=1`
+webview builds land in `.../webview/` without clobbering `spa/`) and publish
+`version.json`.
 
 | SDK module | Responsibility |
 | --- | --- |
-| [core](src/client/web/src/sdk/core/) | Read app metadata, calculate navigation URLs and probe app versions |
-| [api](src/client/web/src/sdk/api/) | Resolve HTTP and WebSocket endpoints, invoke operations, send RPC messages and construct artifact URLs |
+| [core](src/client/web/src/sdk/core/) | Read app metadata (`gwa()`): the app itself, its siblings and the API's address |
+| [api](src/client/web/src/sdk/api/) | Resolve HTTP and WebSocket endpoints, authenticate records, invoke operations, send RPC messages and construct artifact URLs |
 | [state](src/client/web/src/sdk/state/) | Hold client-side state, including the current user and role |
-| [ui](src/client/web/src/sdk/ui/) | Provide shared components and framework bridges, including the app switcher |
+| [ui](src/client/web/src/sdk/ui/) | Shared Svelte components, bridged to React and Vue |
 
-The app switcher links across ports during development and uses relative paths
-in production. Apps on one origin share browser storage. Group apps with the
+Apps on one origin share browser storage. Group apps with the
 same trust requirements and rebuild them together after navigation changes.
 
 With the companion CLI, `gwa new-app notes` copies the Svelte starter and asks
@@ -127,7 +134,9 @@ shared [context](src/server/engine/src/shared/context.rs) and
 | Engine route or operation | Current behavior |
 | --- | --- |
 | `GET /health` | Reports that the HTTP process is alive |
-| `GET /ready` | Reports engine readiness. It does not probe SurrealDB. |
+| `GET /ready` | Reports engine and SurrealDB readiness |
+| `POST /auth/signup` and `POST /auth/signin` | Proxy SurrealDB `account` record authentication safely (blocking reserved `ns`/`db`/`ac`/`sc`/`user` keys) and issue verified record JWTs |
+| `GET /auth/session` | Validate a record Bearer token against SurrealDB and return the authenticated `account` record |
 | `GET /operations` | Lists enabled operations for an authenticated caller |
 | `POST /operations/{service}/{operation}` | Invokes a registered operation with a JSON payload |
 | `POST /rpc` and `/ws` | Carry JSON-RPC over HTTP and WebSockets |
@@ -136,9 +145,10 @@ shared [context](src/server/engine/src/shared/context.rs) and
 | `system.enqueue` and `system.job` | Queue work and inspect in-memory job state. Jobs disappear on restart. |
 
 The public probes require no credentials. Protected HTTP routes use a shared
-bearer token. WebSockets authenticate in the first message. The browser's role
-store provides UI state only. **Per-user sessions and authorization are still
-pending.** Keep the machine token out of web bundles.
+bearer token or a record token from `/auth/signin`. Each operation states whether
+it accepts records or only the machine token. WebSockets authenticate in the first
+message. The browser's role store provides UI state only. Keep the machine token
+out of web bundles.
 
 To add a backend capability, define its contract, implement the
 [operation trait](src/server/engine/src/service/operation.rs) and register it
@@ -176,7 +186,7 @@ process. The [Nix development shell](flake.nix) provides the toolchain.
 | `just prepare` | Install dependencies, sync SvelteKit and validate the development stack configuration |
 | `just server::run` | Start the development database and engine |
 | `just run react` | Start one app. Substitute another registered name or omit it for the picker. |
-| `just client::preview` | Build and serve all SPAs through [Deno preview](src/client/web/src/config/serve.ts) against the dev engine |
+| `just client::preview` | Build and serve all SPAs through [Deno preview](src/client/web/src/config/serve.ts) (`GWA_PREVIEW_API=local\|production`) |
 | `just server::stop` | Stop the development stack and retain its volumes |
 | `just ci` | Run formatting, lint, type checks, web tests, Rust unit tests, Podman integration tests and contract checks |
 | `just server::ci` | Run server checks including Cargo and Deno dependency audits |
@@ -203,7 +213,7 @@ Include the generated record in the Nix flake and remove any matching legacy
 entry during migration. Review the generated routes with `homelab apps`.
 Existing separate-host registrations remain active until explicitly migrated.
 
-The server archive contains source, lockfiles, `deploy.toml`, `config/` and
+The server archive contains source, the shared `deploy.toml`, `config/` and
 `server/`. It excludes local `.env` files and runtime state. The included dev
 profile still contains development defaults. Provision `GWA_API_TOKEN` and
 `GWA_DB_PASSWORD` separately on the Pi. Production requires explicit values

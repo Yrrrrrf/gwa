@@ -4,9 +4,5 @@
 	"description": "Vue variant for GWA Client",
 	"license": "MIT",
 	"authors": ["Yrrrrrf <fer.rezac@outlook.com>"],
-	"exports": "./src/lib/mod.ts",
-	"imports": {
-		"vue": "npm:vue",
-		"@vitejs/plugin-vue": "npm:@vitejs/plugin-vue"
-	}
+	"exports": "./src/lib/mod.ts"
 }

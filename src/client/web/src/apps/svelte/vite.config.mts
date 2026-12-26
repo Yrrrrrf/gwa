@@ -1,17 +1,16 @@
 import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
 import {
+	ASSETS_DIR,
 	defineGWA,
 	kitBase,
 	outputDir,
-	type PluginOption,
-	ASSETS_DIR,
 } from "../../config/app.config.ts";
 import app from "./deno.json" with { type: "json" };
 
 export default defineGWA({
 	app,
-	vendorChunks: false, // SvelteKit splits its own chunks (and needs its runtime chunk where it put it)
+	kit: true,
 	plugins: [
 		sveltekit({
 			// SvelteKit writes its own output (via the adapter) and picks its own assets dir.
@@ -25,8 +24,8 @@ export default defineGWA({
 			// Its generated files stay in this app's .svelte-kit/, whichever folder the config is loaded
 			// from (tests run from src/, editors from the folder they opened): by default it is cwd-relative.
 			outDir: new URL(".svelte-kit", import.meta.url).pathname,
-			// /svelte from deploy.toml: SvelteKit takes its base here, not from Vite's `base`.
+			// /svelte from deploy.toml (or "" in a root webview): SvelteKit takes its base here, not from Vite's `base`.
 			paths: { base: kitBase(app) },
-		}) as PluginOption,
+		}),
 	],
 });

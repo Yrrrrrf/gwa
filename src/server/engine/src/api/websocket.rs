@@ -48,15 +48,17 @@ async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
 }
 async fn serve(mut socket: WebSocket, context: Arc<Context>) {
     let first = tokio::select! {_ = context.cancellation.cancelled()=>return, value=tokio::time::timeout(Duration::from_secs(5),socket.recv())=>value};
-    let authenticated = match first {
-        Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str::<Auth>(&text)
-            .is_ok_and(|auth| context.authorize(&auth.auth).is_ok()),
-        _ => false,
+    let caller = match first {
+        Ok(Some(Ok(Message::Text(text)))) => match serde_json::from_str::<Auth>(&text) {
+            Ok(auth) => context.authenticate(&auth.auth).await.ok(),
+            Err(_) => None,
+        },
+        _ => None,
     };
-    if !authenticated {
+    let Some(caller) = caller else {
         close(&mut socket, 1008, "authentication required").await;
         return;
-    }
+    };
     if socket
         .send(Message::Text("{\"authenticated\":true}".into()))
         .await
@@ -68,7 +70,8 @@ async fn serve(mut socket: WebSocket, context: Arc<Context>) {
         let message = tokio::select! {_ = context.cancellation.cancelled()=>{close(&mut socket,1001,"host stopping").await;return}, message=socket.recv()=>message};
         match message {
             Some(Ok(Message::Text(text))) => {
-                if let Some(reply) = super::json_rpc::dispatch(&context, text.as_bytes()).await
+                if let Some(reply) =
+                    super::json_rpc::dispatch_as(&context, &caller, text.as_bytes()).await
                     && socket
                         .send(Message::Text(reply.to_string().into()))
                         .await

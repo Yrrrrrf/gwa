@@ -1,4 +1,5 @@
 pub mod files;
+pub mod items;
 pub mod notify;
 pub mod operation;
 pub mod registry;
@@ -12,6 +13,10 @@ pub fn registry(config: &Config) -> Result<Registry, Fault> {
     }
     if config.services.report.enabled {
         registry.register(files::generate::Generate::new(config))?;
+    }
+    if config.database.is_some() {
+        registry.register(items::List)?;
+        registry.register(items::Create)?;
     }
     Ok(registry)
 }

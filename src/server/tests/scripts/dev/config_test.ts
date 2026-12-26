@@ -1,5 +1,5 @@
 import { assert, equal } from "../../helpers/assert.ts";
-import { just, template } from "../../helpers/template.ts";
+import { just, setting, template } from "../../helpers/template.ts";
 
 Deno.test("configuration projects credentials privately and observation does not rewrite it", async () => {
   const dir = await template("config");
@@ -60,39 +60,25 @@ Deno.test("configuration rejects port collisions, unsafe projects and implicit p
 Deno.test("standalone server derives both profiles and isolates two products from the manifest", async () => {
   const dir = await template("deploy");
   try {
-    const deploy = `${dir}/deploy.toml`;
     const prod = {
       GWA_API_TOKEN: "explicit-test-production-token-123",
       GWA_DB_PASSWORD: "explicit-test-production-password-123",
     };
-    const database = `${dir}/server/config/database.toml`;
-    const server = `${dir}/server/config/server.toml`;
-    await Deno.writeTextFile(
-      database,
-      (await Deno.readTextFile(database))
-        .replace(/^name = .*/m, 'name = "sales"')
-        .replace(/^version = .*/m, 'version = "3.2.1"')
-        .replace(/^engine = .*/m, 'engine = "surrealkv"')
-        .replace(/^seed = .*/m, 'seed = "test"'),
-    );
-    await Deno.writeTextFile(
-      server,
-      (await Deno.readTextFile(server))
-        .replace(/^enabled = .*/gm, "enabled = true")
-        .replace("enabled = true", "enabled = false")
-        .replace(/^capacity = .*/m, "capacity = 2"),
-    );
-    const input = (host: string, offset: number) =>
-      `domain = "example.com"
-host = "${host}"
-dev = { http = ${9090 + offset}, grpc = 50051, db = 8000 }
-prod = { http = ${8180 + offset}, grpc = ${51051 + offset}, db = ${8100 + offset} }
-[apps]
-web = 5173
-admin = 5174
-`;
+    for (
+      const [table, key, value] of [
+        ["", "domain", '"example.com"'],
+        ["database", "name", '"sales"'],
+        ["database", "version", '"3.2.1"'],
+        ["database", "signup_fields", '["name"]'],
+        ["dev", "seed", '"test"'],
+        ["services.notify", "enabled", "false"],
+        ["worker", "capacity", "2"],
+      ]
+    ) await setting(dir, table, key, value);
     for (const [host, offset] of [["shop-one", 0], ["shop-two", 100]] as const) {
-      await Deno.writeTextFile(deploy, input(host, offset));
+      await setting(dir, "", "host", `"${host}"`);
+      await setting(dir, "dev", "http", String(9090 + offset));
+      await setting(dir, "prod", "http", String(8180 + offset));
       for (const profile of ["dev", "prod"]) {
         const result = await just(dir, ["_environment", profile], profile === "prod" ? prod : {});
         assert(result.success, result.stderr);
@@ -106,12 +92,17 @@ admin = 5174
         equal(env.GWA_DB_PATH, "surrealkv:/data/gwa");
         equal(env.GWA_DB_VERSION, "3.2.1");
         equal(config.worker.capacity, 2);
+        equal(config.database.signup_fields, ["name"]);
         equal(config.profile.log_format, profile === "prod" ? "json" : "pretty");
         equal(config.profile.seed, profile === "prod" ? "" : "test");
         equal(env.GWA_RESTART_POLICY, profile === "prod" ? "unless-stopped" : "no");
+        equal(env.GWA_IMAGE_PREFIX, host);
         equal(env.GWA_DB_VOLUME, project + "-database");
         equal(env.GWA_NETWORK, project + "-network");
         equal(env.GWA_ARTIFACT_VOLUME, project + "-artifacts");
+        const runtimeToml = await Deno.readTextFile(`${dir}/server/.state/${project}.toml`);
+        assert(runtimeToml.includes(`url = "http://${project}-db:8000"`));
+        assert(!runtimeToml.includes("explicit-test-production-password-123"));
         equal(config.services.notify.enabled, false);
         equal(config.services.report.enabled, true);
         const origin = profile === "prod"
@@ -128,7 +119,7 @@ admin = 5174
     ) {
       assert(!(await just(dir, ["_environment", "prod"], { ...prod, ...override })).success);
     }
-    await Deno.writeTextFile(deploy, input("shop", 0).replace("5174", "5173"));
+    await setting(dir, "dev", "grpc", "8000");
     for (const profile of ["dev", "prod"]) {
       const result = await just(dir, ["_environment", profile], prod);
       assert(!result.success && result.stderr.includes("already used"), result.stderr);
@@ -147,40 +138,31 @@ Deno.test("invalid policy cannot replace a snapshot or block reading it", async 
     assert(initial.success, initial.stderr);
     const snapshot = dir + "/server/.state/gwa-test-policy.json";
     const before = await Deno.readTextFile(snapshot);
+    const path = dir + "/server/server.toml";
     for (
-      const [file, key, invalid] of [
-        ["server", "capacity", "0"],
-        ["server", "enabled", '"yes"'],
-        ["server", "provider", '"unknown"'],
-        ["database", "timeout_seconds", "0"],
+      const [table, key, invalid] of [
+        ["database", "readiness_timeout_seconds", "0"],
         ["database", "name", '"bad-name"'],
-        ["database", "seed", '"../escape"'],
         ["database", "definition_order", '["tables", "tables"]'],
-        ["server", "log_format", '"other"'],
         ["database", "version", '"latest"'],
+        ["dev", "seed", '"../escape"'],
+        ["dev", "data_policy", '"other"'],
+        ["dev", "restart_policy", '"other"'],
       ]
     ) {
-      const path = dir + "/server/config/" + file + ".toml";
       const source = await Deno.readTextFile(path);
-      await Deno.writeTextFile(
-        path,
-        source.replace(new RegExp("^" + key + " = .*", "m"), key + " = " + invalid),
-      );
+      await setting(dir, table, key, invalid);
       const result = await prepare();
-      assert(!result.success && result.stderr.includes(file + ".toml"), result.stderr);
+      assert(!result.success && result.stderr.includes("server.toml: "), result.stderr);
       const observed = await just(dir, ["_state", "dev"], env);
       assert(observed.success, observed.stderr);
       equal(await Deno.readTextFile(snapshot), before);
       await Deno.writeTextFile(path, source);
     }
-    for (const [file, misplaced] of [["server", "[database]"], ["database", "[services]"]]) {
-      const path = dir + "/server/config/" + file + ".toml";
-      const source = await Deno.readTextFile(path);
-      await Deno.writeTextFile(path, source + "\n" + misplaced + "\n");
-      const result = await prepare();
-      assert(!result.success && result.stderr.includes("unknown key"), result.stderr);
-      await Deno.writeTextFile(path, source);
-    }
+    const source = await Deno.readTextFile(path);
+    await Deno.writeTextFile(path, source + "\n[databse]\n");
+    const result = await prepare();
+    assert(!result.success && result.stderr.includes("unknown key databse"), result.stderr);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

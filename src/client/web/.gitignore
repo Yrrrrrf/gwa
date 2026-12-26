@@ -4,11 +4,9 @@
 
 # lock files (from various package managers)
 *.lock
-!src/deno.lock
 
 # project generated files
 node_modules
-translations
 
 # generated
 # web output: build/<app>/<version>/spa/ (see src/config/app.config.ts outputDir)
